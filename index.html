@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#061116" />
+    <meta name="description" content="Sunderfront: a fast browser real-time strategy game. Build a base, grow an army, destroy the enemy Commander." />
+    <title>Sunderfront — Ashfall Basin</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath d='M18 2.5 31.5 10v16L18 33.5 4.5 26V10z' fill='%230b242b' stroke='%232fe3c0' stroke-width='2'/%3E%3Cpath d='M20.8 10.2 12 19h5.3l-2.6 7 9-9.4h-5.4z' fill='%2393ffe2'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage" aria-label="Ashfall Basin battlefield"></div>
+      <div id="edge-vignette" aria-hidden="true"></div>
+      <div id="selection-box" aria-hidden="true"></div>
+
+      <div id="hud">
+        <header id="topbar">
+          <div class="brand">
+            <span class="brand-mark" id="brand-mark" aria-hidden="true"></span>
+            <span class="brand-text">
+              <span class="brand-name">SUNDERFRONT</span>
+              <span class="brand-sub" id="brand-sub">ASHFALL BASIN</span>
+            </span>
+          </div>
+
+          <div class="resource-cluster" aria-label="Resources">
+            <div class="res-pod mass" id="pod-mass" title="Mass: build resource. Extractors on amber deposits make more.">
+              <span class="res-icon" id="icon-mass" aria-hidden="true"></span>
+              <div class="res-body">
+                <div class="res-top">
+                  <span class="res-label">MASS</span>
+                  <span class="res-value" id="mass-value">260</span>
+                  <span class="res-cap" id="mass-cap">/ 600</span>
+                </div>
+                <div class="res-bar"><div class="res-fill" id="mass-fill"></div></div>
+              </div>
+              <div class="res-rate">
+                <span id="mass-rate">+1.2</span>
+                <small>/s</small>
+                <span class="stall-tag">SLOW</span>
+              </div>
+            </div>
+
+            <div class="res-pod energy" id="pod-energy" title="Energy: build resource. Generators on blue vents make more.">
+              <span class="res-icon" id="icon-energy" aria-hidden="true"></span>
+              <div class="res-body">
+                <div class="res-top">
+                  <span class="res-label">ENERGY</span>
+                  <span class="res-value" id="energy-value">340</span>
+                  <span class="res-cap" id="energy-cap">/ 1000</span>
+                </div>
+                <div class="res-bar"><div class="res-fill" id="energy-fill"></div></div>
+              </div>
+              <div class="res-rate">
+                <span id="energy-rate">+4.0</span>
+                <small>/s</small>
+                <span class="stall-tag">SLOW</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="top-meta">
+            <div class="timer-pill" title="Battle time">
+              <div class="timer" id="timer">00:00</div>
+              <div class="timer-sub" id="army-count">ARMY 1/60</div>
+            </div>
+            <div class="enemy-cmd" id="enemy-cmd" title="Enemy Commander health">
+              <span class="ec-gem" aria-hidden="true"></span>
+              <div class="ec-col">
+                <span class="ec-label">ENEMY CMD</span>
+                <div class="ec-bar"><div id="enemy-cmd-fill"></div></div>
+              </div>
+            </div>
+            <div class="sound-wrap" id="sound-wrap">
+              <button class="icon-btn" id="btn-sound" type="button" aria-label="Sound settings" title="Sound settings" aria-haspopup="true" aria-expanded="false"></button>
+              <div class="sound-panel hidden" id="sound-panel" role="dialog" aria-label="Sound settings">
+                <div class="sp-row">
+                  <span class="sp-label">SOUND</span>
+                  <button class="sp-mute" id="btn-mute" type="button" aria-label="Mute sound" title="Mute sound"></button>
+                </div>
+                <div class="sp-row sp-vol">
+                  <span class="sp-label">VOLUME</span>
+                  <span class="sp-val" id="volume-label">70%</span>
+                </div>
+                <input id="volume-slider" class="sp-range" type="range" min="0" max="100" step="5" value="70" aria-label="Sound volume" />
+              </div>
+            </div>
+            <button class="icon-btn" id="btn-help" aria-label="How to play" title="How to play"></button>
+            <button class="icon-btn" id="btn-pause" aria-label="Pause" title="Pause (P)"></button>
+          </div>
+        </header>
+
+        <div id="online-bar" class="hidden" role="status" aria-label="Online match status">
+          <div class="ob-side you">
+            <span class="ob-dot" id="ob-you-dot"></span>
+            <span class="ob-tag">YOU</span>
+            <strong id="ob-you-name">You</strong>
+          </div>
+          <span class="ob-vs">VS</span>
+          <div class="ob-side opp">
+            <span class="ob-dot" id="ob-opp-dot"></span>
+            <span class="ob-tag">OPP</span>
+            <strong id="ob-opp-name">Opponent</strong>
+          </div>
+          <div class="ob-conn" id="ob-conn">
+            <span class="ob-conn-dot"></span>
+            <span id="ob-conn-text">Connecting…</span>
+          </div>
+          <button id="ob-claim" class="ob-claim hidden" type="button" disabled>Claim Win</button>
+        </div>
+
+        <div id="toast-stack" aria-live="polite"></div>
+
+        <div id="unit-tooltip" class="hidden" role="status">
+          <span class="tt-name" id="tt-name"></span>
+          <span class="tt-hp" id="tt-hp"></span>
+          <span class="tt-status" id="tt-status"></span>
+        </div>
+
+        <div id="placement-banner" class="hidden" role="status">
+          <span class="placement-icon" id="placement-icon" aria-hidden="true"></span>
+          <div class="placement-copy">
+            <strong id="placement-title"></strong>
+            <span id="placement-hint"></span>
+          </div>
+          <button id="btn-cancel-place" class="banner-btn" type="button">Cancel <kbd>Esc</kbd></button>
+        </div>
+
+        <div id="touch-controls">
+          <button id="btn-box" class="touch-btn" type="button" aria-label="Box select" title="Box select">
+            <span id="btn-box-icon" aria-hidden="true"></span>
+            <small>BOX</small>
+          </button>
+          <button id="btn-commander" class="touch-btn" type="button" aria-label="Center on Commander" title="Center on Commander">
+            <span id="btn-commander-icon" aria-hidden="true"></span>
+            <small>CMD</small>
+          </button>
+        </div>
+
+        <footer id="deck">
+          <div id="deck-info"></div>
+          <div id="deck-center"></div>
+          <div id="deck-minimap">
+            <div class="minimap-frame">
+              <canvas id="minimap" width="360" height="248" aria-label="Minimap. Tap to move the camera."></canvas>
+              <span class="minimap-tag" id="minimap-tag">ASHFALL BASIN</span>
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      <div id="overlay-root"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

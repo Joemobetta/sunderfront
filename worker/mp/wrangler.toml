@@ -1,0 +1,22 @@
+# Cloudflare Worker config for the SUNDERFRONT online 1v1 room server.
+# Live endpoint: wss://mp.joemobetta.com/ws (custom domain on zone joemobetta.com).
+# Deploy from the repo root: npx wrangler deploy -c worker/mp/wrangler.toml
+
+name = "sunderfront-mp"
+main = "room-worker.mjs"
+compatibility_date = "2026-12-23"
+account_id = "7f1a9995c01f690e0a9b6cc285ee0418"
+
+routes = [
+  { pattern = "mp.joemobetta.com", custom_domain = true }
+]
+
+[durable_objects]
+bindings = [
+  { name = "ROOMS", class_name = "MatchRoom" }
+]
+
+# One Durable Object per room code. The live room namespace is 3ee1625874344a74a9f458e0d401eb2c.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MatchRoom"]
