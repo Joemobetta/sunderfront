@@ -11,7 +11,7 @@ The game runs fully in the browser. It has no server-side simulation and no imag
 - The game has two maps: **Ashfall Basin** (open lanes, a rich centre deposit, wide flanks) and **Rift Narrows** (a broken water rift, cliff ridges, narrow chokepoints, and rich side deposits).
 - Each side has 10 building types, 11 recruitable unit types, a Commander that builds and reclaims wrecks, a 60-unit army cap, radar vision, repair bays, and a match timer.
 
-Live site: <https://sunderfront-valwr0.freebuff.site/>
+Live site: <https://sunderfront-5q2q40-preview.freebuff.site/> (Freebuff Sites preview environment on this account). The earlier <https://sunderfront-valwr0.freebuff.site/> belongs to the previous owner's account and is no longer managed by this repo.
 
 ## Run locally
 
@@ -49,10 +49,10 @@ The game uses two separate deployments: a static site for the client and a Cloud
 
 `npm run build` writes the client to `dist/`. You can serve `dist/` from any static host; Vite uses a relative base (`./`), so it works from a subfolder too.
 
-The current live site is hosted on Freebuff Sites at <https://sunderfront-valwr0.freebuff.site/>. The repo contains the Freebuff Sites files:
+The current live site is hosted on Freebuff Sites at <https://sunderfront-5q2q40-preview.freebuff.site/> (site `sunderfront`, preview environment; the production environment URL is <https://sunderfront-5q2q40.freebuff.site>). The earlier `sunderfront-valwr0` site belongs to the previous owner's account. The repo contains the Freebuff Sites files:
 
 - `sites.manifest.json` — deploy manifest. It points at `worker/index.js` as the entrypoint and `dist` as the assets directory with SPA fallback. `worker/index.js` is only a small static asset handler (`env.ASSETS.fetch`); it is not the room server.
-- `site.json` — Freebuff Sites metadata (`siteId: ba81a4a5-099d-4fa4-a5cd-05a7a27efad5`). Keep this ID in the workspace/project; do not put secrets in it.
+- `site.json` — Freebuff Sites metadata (`siteId: 043626b4-687e-4863-af04-f83cef5833d9`). Keep this ID in the workspace/project; do not put secrets in it.
 
 To deploy elsewhere, upload the contents of `dist/` to your static host. To deploy through Freebuff Sites, run `npm run build` first, then deploy the project with its manifest.
 
@@ -145,9 +145,9 @@ The Worker only relays and validates room messages, stores the command log for r
 
 ## Known gaps
 
-- **AI difficulty is not tuned from real play.** Easy, Normal, and Hard plans were checked with scripted runs and basic duels, but no human has played a full set of matches to tune pacing or difficulty.
+- **AI difficulty is tuned against scripted players only.** Normal was softened in this pass: a modest scripted player wins about half its matches, an idle player still loses, and Hard is still beatable by a stronger scripted player. No human has played a full set of matches yet.
 - **No real-phone test yet.** Phone layout and touch controls were tested only in Chromium phone emulation at 390x844, not on a physical phone or real mobile browser. Check notches/safe areas, touch feel, performance, and audio unlock on real devices.
-- **Sound has not been heard by a human yet.** Sound was checked through Web Audio state and debug counters (unlock, play counts, mute, volume, rate limit), not by listening. Mix and volume balance may need work.
+- **Sound has not been heard by a human yet.** Sound was checked through Web Audio state and debug counters (unlock, play counts, mute, volume, rate limit, master gain), not by listening. In this pass the default volume was lowered to 60%, a 6.5 kHz low-pass and a soft compressor were added to the master chain, and the harshest square/saw layers were softened. Mix balance still needs a human ear.
 - **Online was tested only with local bots and one desktop/phone flow.** There has been no long human-vs-human session over a real network. Test latency, packet loss, longer matches, reconnects, and both players on phones.
 - **No automated test suite is checked in.** The earlier tests were temporary scripts and are not part of this repo. Adding repeatable unit tests for the simulation (`src/game/sim.ts`), map validation, and protocol would help the next maintainer.
 - **Balance after the last changes is only lightly tested.** The new units (Gnat Swarm, Lancer Missile Rig, Titan Mortar) and Rift Narrows navigation were checked with scripted encounters and path tests, not with extensive human play.

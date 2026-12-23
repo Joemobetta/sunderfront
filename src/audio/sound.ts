@@ -19,6 +19,10 @@ interface SoundPrefs {
 const STORAGE_KEY = 'sunderfront.sound.v1';
 const MAX_STARTS_PER_WINDOW = 12;
 const RATE_WINDOW_MS = 220;
+/** Default slider volume for a new player. Gentle enough for phone speakers. */
+const DEFAULT_VOLUME = 0.6;
+/** Scales the slider (0..1) down to a safe master gain. */
+const MASTER_SCALE = 0.5;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -29,7 +33,7 @@ export class SoundManager {
   private master: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private mutedFlag = false;
-  private volumeValue = 0.7;
+  private volumeValue = DEFAULT_VOLUME;
   private unlocked = false;
   private installCalled = false;
 
@@ -71,8 +75,23 @@ export class SoundManager {
         if (!Ctor) return;
         const ctx = new Ctor();
         const master = ctx.createGain();
-        master.gain.value = this.mutedFlag ? 0 : this.volumeValue * 0.5;
-        master.connect(ctx.destination);
+        master.gain.value = this.mutedFlag ? 0 : this.volumeValue * MASTER_SCALE;
+        // Gentle tone filter rolls off the very top end so square/saw layers do not
+        // sound harsh on small phone speakers. The compressor keeps busy fights
+        // from clipping when several sounds start together.
+        const toneFilter = ctx.createBiquadFilter();
+        toneFilter.type = 'lowpass';
+        toneFilter.frequency.value = 6500;
+        toneFilter.Q.value = 0.5;
+        const limiter = ctx.createDynamicsCompressor();
+        limiter.threshold.value = -16;
+        limiter.knee.value = 18;
+        limiter.ratio.value = 5;
+        limiter.attack.value = 0.003;
+        limiter.release.value = 0.16;
+        master.connect(toneFilter);
+        toneFilter.connect(limiter);
+        limiter.connect(ctx.destination);
         this.ctx = ctx;
         this.master = master;
         this.noiseBuffer = this.makeNoise(ctx);
@@ -103,7 +122,7 @@ export class SoundManager {
   }
 
   setVolume(volume: number): void {
-    this.volumeValue = clamp(Number.isFinite(volume) ? volume : 0.7, 0, 1);
+    this.volumeValue = clamp(Number.isFinite(volume) ? volume : DEFAULT_VOLUME, 0, 1);
     this.applyGain();
     this.savePrefs();
   }
@@ -111,7 +130,7 @@ export class SoundManager {
   private applyGain(): void {
     if (!this.ctx || !this.master) return;
     try {
-      const target = this.mutedFlag ? 0 : this.volumeValue * 0.5;
+      const target = this.mutedFlag ? 0 : this.volumeValue * MASTER_SCALE;
       this.master.gain.setTargetAtTime(target, this.ctx.currentTime, 0.015);
     } catch {
       // Ignore gain automation errors.
@@ -277,13 +296,13 @@ export class SoundManager {
           this.noise({ dur: 0.1, gain: 0.1 * g, type: 'lowpass', f0: 1100, f1: 380 });
           break;
         case 'scout':
-          this.tone({ type: 'triangle', f0: 920, f1: 1560, dur: 0.045, gain: 0.11 * g });
-          this.noise({ dur: 0.035, gain: 0.06 * g, type: 'highpass', f0: 2600 });
+          this.tone({ type: 'triangle', f0: 880, f1: 1480, dur: 0.05, gain: 0.085 * g });
+          this.noise({ dur: 0.035, gain: 0.045 * g, type: 'bandpass', f0: 2400, q: 0.9 });
           break;
         case 'raider':
-          this.tone({ type: 'square', f0: 330, f1: 140, dur: 0.035, gain: 0.075 * g });
-          this.tone({ type: 'square', f0: 290, f1: 125, dur: 0.035, gain: 0.07 * g, delay: 0.055 });
-          this.noise({ dur: 0.04, gain: 0.065 * g, type: 'bandpass', f0: 1500, q: 1.4 });
+          this.tone({ type: 'square', f0: 330, f1: 140, dur: 0.035, gain: 0.055 * g });
+          this.tone({ type: 'square', f0: 290, f1: 125, dur: 0.035, gain: 0.05 * g, delay: 0.055 });
+          this.noise({ dur: 0.045, gain: 0.065 * g, type: 'bandpass', f0: 1400, q: 1.2 });
           break;
         case 'tank':
           this.tone({ type: 'sine', f0: 125, f1: 42, dur: 0.15, gain: 0.2 * g });
@@ -306,16 +325,16 @@ export class SoundManager {
           this.tone({ type: 'triangle', f0: 180, f1: 82, dur: 0.16, gain: 0.07 * g });
           break;
         case 'builder':
-          this.tone({ type: 'square', f0: 680, f1: 330, dur: 0.065, gain: 0.07 * g });
-          this.tone({ type: 'triangle', f0: 980, f1: 520, dur: 0.05, gain: 0.05 * g, delay: 0.03 });
+          this.tone({ type: 'triangle', f0: 640, f1: 320, dur: 0.07, gain: 0.085 * g });
+          this.tone({ type: 'sine', f0: 900, f1: 500, dur: 0.055, gain: 0.055 * g, delay: 0.035 });
           break;
         case 'airscout':
-          this.tone({ type: 'sine', f0: 1180, f1: 1750, dur: 0.04, gain: 0.09 * g });
-          this.tone({ type: 'triangle', f0: 560, f1: 380, dur: 0.05, gain: 0.045 * g });
+          this.tone({ type: 'sine', f0: 1040, f1: 1620, dur: 0.045, gain: 0.075 * g });
+          this.tone({ type: 'triangle', f0: 540, f1: 360, dur: 0.055, gain: 0.045 * g });
           break;
         case 'swarm':
-          this.tone({ type: 'triangle', f0: 540, f1: 270, dur: 0.032, gain: 0.07 * g });
-          this.noise({ dur: 0.025, gain: 0.045 * g, type: 'highpass', f0: 1900 });
+          this.tone({ type: 'triangle', f0: 520, f1: 260, dur: 0.032, gain: 0.065 * g });
+          this.noise({ dur: 0.028, gain: 0.04 * g, type: 'bandpass', f0: 1700, q: 0.8 });
           break;
         case 'missile':
           this.noise({ dur: 0.34, gain: 0.16 * g, type: 'bandpass', f0: 320, f1: 2300, q: 1.6 });
@@ -328,14 +347,15 @@ export class SoundManager {
           this.tone({ type: 'square', f0: 220, f1: 104, dur: 0.11, gain: 0.055 * g, delay: 0.015 });
           break;
         case 'turret': {
-          this.noise({ dur: 0.055, gain: 0.16 * g, type: 'highpass', f0: 1700 });
-          this.tone({ type: 'square', f0: 430, f1: 135, dur: 0.085, gain: 0.11 * g });
+          this.noise({ dur: 0.06, gain: 0.13 * g, type: 'bandpass', f0: 1900, q: 0.7 });
+          this.tone({ type: 'square', f0: 430, f1: 135, dur: 0.085, gain: 0.095 * g });
           this.tone({ type: 'sine', f0: 105, f1: 48, dur: 0.11, gain: 0.16 * g });
           break;
         }
         case 'pdd':
-          this.tone({ type: 'sawtooth', f0: 1260, f1: 380, dur: 0.048, gain: 0.075 * g });
-          this.noise({ dur: 0.03, gain: 0.06 * g, type: 'bandpass', f0: 2900, q: 2 });
+          this.tone({ type: 'triangle', f0: 980, f1: 420, dur: 0.05, gain: 0.07 * g });
+          this.tone({ type: 'sine', f0: 1500, f1: 620, dur: 0.04, gain: 0.04 * g });
+          this.noise({ dur: 0.03, gain: 0.05 * g, type: 'bandpass', f0: 2300, q: 1.6 });
           break;
         default:
           this.tone({ type: 'square', f0: 220, f1: 90, dur: 0.08, gain: 0.09 * g });
@@ -366,8 +386,8 @@ export class SoundManager {
 
   playUnitReady(): void {
     if (!this.allow('unitReady', 130)) return;
-    this.tone({ type: 'square', f0: 660, dur: 0.06, gain: 0.07 });
-    this.tone({ type: 'triangle', f0: 880, dur: 0.09, gain: 0.1, delay: 0.06 });
+    this.tone({ type: 'triangle', f0: 660, dur: 0.07, gain: 0.085 });
+    this.tone({ type: 'triangle', f0: 880, dur: 0.1, gain: 0.095, delay: 0.06 });
     this.notePlayed('unitReady');
   }
 
@@ -381,9 +401,9 @@ export class SoundManager {
 
   playAlert(): void {
     if (!this.allow('alert', 1100)) return;
-    this.tone({ type: 'square', f0: 470, f1: 440, dur: 0.11, gain: 0.1 });
-    this.tone({ type: 'square', f0: 370, f1: 340, dur: 0.11, gain: 0.1, delay: 0.15 });
-    this.tone({ type: 'sine', f0: 940, f1: 880, dur: 0.12, gain: 0.055, delay: 0.31 });
+    this.tone({ type: 'triangle', f0: 470, f1: 440, dur: 0.12, gain: 0.12 });
+    this.tone({ type: 'triangle', f0: 370, f1: 340, dur: 0.12, gain: 0.12, delay: 0.15 });
+    this.tone({ type: 'sine', f0: 940, f1: 880, dur: 0.12, gain: 0.05, delay: 0.31 });
     this.notePlayed('alert');
   }
 
@@ -395,13 +415,13 @@ export class SoundManager {
         const notes = [392, 523, 659, 784, 1047];
         notes.forEach((f, i) => {
           this.tone({ type: 'triangle', f0: f, dur: 0.34, gain: 0.15, delay: i * 0.13 });
-          this.tone({ type: 'square', f0: f / 2, dur: 0.22, gain: 0.045, delay: i * 0.13 });
+          this.tone({ type: 'triangle', f0: f / 2, dur: 0.24, gain: 0.06, delay: i * 0.13 });
         });
         this.tone({ type: 'sine', f0: 1568, dur: 0.5, gain: 0.07, delay: 0.68 });
       } else {
         const notes = [349, 294, 247, 175];
         notes.forEach((f, i) => {
-          this.tone({ type: 'sawtooth', f0: f, f1: f * 0.94, dur: 0.36, gain: 0.09, delay: i * 0.19 });
+          this.tone({ type: 'triangle', f0: f, f1: f * 0.94, dur: 0.36, gain: 0.11, delay: i * 0.19 });
           this.tone({ type: 'sine', f0: f / 2, dur: 0.42, gain: 0.12, delay: i * 0.19 });
         });
         this.noise({ dur: 0.5, gain: 0.06, type: 'lowpass', f0: 380, delay: 0.66 });
