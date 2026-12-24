@@ -1,0 +1,55 @@
+name: sunderfront-sync
+on:
+  workflow_dispatch:
+    inputs:
+      job_url:
+        description: Base URL of the sync job directory
+        required: true
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply exact commits
+        env:
+          JOB_URL: ${{ inputs.job_url }}
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          curl -fsSL "$JOB_URL/job.json" -o "$d/job.json"
+          python3 - "$d" <<'PY'
+          import json, sys, os, base64, gzip, tarfile, io, subprocess, urllib.request
+          d = sys.argv[1]
+          base = os.environ['JOB_URL'].rstrip('/')
+          job = json.load(open(os.path.join(d, 'job.json')))
+          def get(name):
+              with urllib.request.urlopen(base + '/' + name) as r:
+                  return r.read()
+          def clear():
+              for e in os.listdir('.'):
+                  if e != '.git':
+                      subprocess.run(['rm', '-rf', e], check=True)
+          def extract(name):
+              raw = gzip.decompress(base64.b64decode(get(name)))
+              with tarfile.open(fileobj=io.BytesIO(raw)) as tf:
+                  tf.extractall('.')
+          for i, st in enumerate(job['steps']):
+              clear()
+              extract(st['archive'])
+              subprocess.run(['git', 'add', '-A'], check=True)
+              tree = subprocess.check_output(['git', 'write-tree'], text=True).strip()
+              ctext = base64.b64decode(get(st['commit']))
+              sha = subprocess.check_output(['git', 'hash-object', '-t', 'commit', '-w', '--stdin'], input=ctext, text=False).decode().strip()
+              print('step', i, 'tree', tree, 'commit', sha, 'expected', st['sha'], flush=True)
+              if sha != st['sha']:
+                  raise SystemExit('commit sha mismatch')
+          clear()
+          extract(job['steps'][-1]['archive'])
+          subprocess.run(['git', 'push', 'origin', job['push'] + ':refs/heads/main'], check=True)
+          PY
+          git push origin --delete freebuff-sync || true
