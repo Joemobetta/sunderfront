@@ -10,7 +10,7 @@ The game runs fully in the browser. It has no server-side simulation and no imag
 - Online 1v1 runs deterministic lockstep: only player commands travel over the network, and both clients simulate the same battle from the same seed and map.
 - The game has two Tael-themed maps: **Ashen Vale** (open lanes, a rich centre deposit, wide flanks) and **The Riftmere** (a broken water rift, cliff ridges, narrow chokepoints, and rich side deposits). UI text uses **Iron** (was Mass), **Ley** (was Energy) and **Craft** (was build power).
 - The enemy is the **Gloam**. Each match gets one deterministic Gloam strain (**Speed / Husk**, **Range / Embereye**, **Armor / Thornback** in that intro order; Armor appears on later seeds), Hollow unit variants (Husk, Skitter, Spitter, Cantor, Brute), elite units (Blight, Mend, Drain), and the **Tide Leviathan** boss on Normal and Hard. Easy, Normal and Hard use the Bulwark, Steward and Reaver doctrines, shown on a banner at match start.
-- Art and icons are the v2 code-drawn sets (`src/render/art.ts`, `src/render/strain-art.ts`, `src/ui/icons.ts`). No image or audio files are used.
+- Art and icons are the v2 code-drawn sets, now in the swappable art layer `src/art/`. Read `ART-SWAP.md` and the manifest in `src/art/index.ts` before changing any visuals. No image or audio files are used.
 - Each side has 10 building types, 11 recruitable unit types, a Commander that builds and reclaims wrecks, a 60-unit army cap, radar vision, repair bays, and a match timer.
 
 Live site: <https://sunderfront-5q2q40-preview.freebuff.site/> (Freebuff Sites preview environment on this account). The earlier <https://sunderfront-valwr0.freebuff.site/> belongs to the previous owner's account and is no longer managed by this repo.

@@ -36,8 +36,10 @@
    strings for the HUD (same exports style as icons-full-v2.ts).
    ============================================================================ */
 
-import { VALE, P, R, C, L, drawModel, MODEL_HALF } from './art';
-import type { UnitKind, Tier } from './art';
+import { P, R, C, L, drawModel, MODEL_HALF } from './models';
+import { VALE } from './palette';
+import type { UnitKind } from './models';
+import type { Tier } from './palette';
 
 type Ctx = CanvasRenderingContext2D;
 export type StrainId = 'hollow' | 'thornback' | 'emberEye';

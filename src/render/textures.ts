@@ -4,19 +4,17 @@ import {
   BUILDING_VISUAL_SIZE,
   MODEL_HALF,
   MODEL_KINDS,
-  TEAM_ART,
   UNIT_HULL,
   UNIT_KINDS,
   UNIT_VISUAL_SIZE,
-  drawMassNode,
-  drawShadow,
-  drawVentNode,
   registerModelTextures,
   teamShape,
   type ModelKind,
-} from './art';
-import { strainOverlay, strainTransform, type StrainId } from './strain-art';
-import { drawTerrain } from './terrain';
+} from '../art/models';
+import { TEAM_ART } from '../art/palette';
+import { drawMassNode, drawShadow, drawVentNode } from '../art/fx-kit';
+import { strainOverlay, strainTransform, type StrainId } from '../art/strain';
+import { drawTerrain } from '../art/terrain';
 
 export { BUILDING_VISUAL_SIZE, UNIT_VISUAL_SIZE };
 
@@ -48,7 +46,7 @@ export const STRAIN_ART_ID: Record<Strain, StrainId> = {
   embereye: 'emberEye',
 };
 
-/** Furthest reach of a rotating part from its pivot (matches art.ts PART_REACH). */
+/** Furthest reach of a rotating part from its pivot (matches src/art/models.ts PART_REACH). */
 const PART_REACH: Partial<Record<ModelKind, number>> = {
   tank: 42,
   heavy: 50,

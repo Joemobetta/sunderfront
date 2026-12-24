@@ -36,8 +36,18 @@ import type {
 } from '../game/types';
 import type { Camera } from '../render/camera';
 import type { ConnStatus, OnlineBarState, OnlineLobbyView } from '../net/protocol';
-import { BRAND_MARK, iconSvg } from './icons';
-import { doctrineIconSvg, strainIconSvg, type DoctrineId as BannerDoctrineId, type StrainId as BannerStrainId } from '../render/strain-art';
+import { BRAND_MARK, iconSvg } from '../art/icons';
+import { doctrineIconSvg, strainIconSvg, type DoctrineId as BannerDoctrineId, type StrainId as BannerStrainId } from '../art/strain';
+import {
+  drawMinimap,
+  minimapBlueprintSize,
+  minimapBuildingSize,
+  type MinimapPing,
+  type MinimapRadar,
+  type MinimapRect,
+  type MinimapUnit,
+  type MinimapWreck,
+} from '../art/minimap';
 
 export type AppMode = 'briefing' | 'playing' | 'paused' | 'ended';
 
@@ -2008,177 +2018,88 @@ export class Hud {
     const sx = W / MAP_WIDTH;
     const sy = H / MAP_HEIGHT;
     const sim = ctx.sim;
+    const me = ctx.localTeam;
+    const now = performance.now();
 
-    c.clearRect(0, 0, W, H);
-    if (this.minimapTerrain) {
-      c.imageSmoothingEnabled = true;
-      c.drawImage(this.minimapTerrain, 0, 0, W, H);
-    } else {
-      c.fillStyle = '#0b2026';
-      c.fillRect(0, 0, W, H);
-    }
-    c.fillStyle = 'rgba(4, 14, 18, 0.3)';
-    c.fillRect(0, 0, W, H);
-
-    // Nodes
-    for (const n of sim.map.nodes) {
-      c.beginPath();
-      c.arc(n.x * sx, n.y * sy, n.type === 'mass' ? 3.4 : 2.8, 0, Math.PI * 2);
-      c.fillStyle = n.type === 'mass' ? '#ffc35c' : '#64dcff';
-      c.globalAlpha = n.reservedBy === null ? 0.95 : 0.55;
-      c.fill();
-      c.globalAlpha = 1;
-      if (n.reservedBy !== null) {
-        c.strokeStyle = 'rgba(4,14,18,0.85)';
-        c.lineWidth = 1.2;
-        c.stroke();
-      }
-    }
+    // The art layer draws the whole minimap (src/art/minimap.ts); the HUD only
+    // decides which entities are visible to the local player.
+    const nodes = sim.map.nodes.map((n) => ({ x: n.x, y: n.y, type: n.type, reserved: n.reservedBy !== null }));
 
     // Radar coverage circles: wide sensor circles that reveal enemy blips.
-    const me = ctx.localTeam;
+    const radars: MinimapRadar[] = [];
     for (const b of sim.buildings) {
       if (b.dead || b.kind !== 'radar') continue;
-      const R = b.def.sensorRadius ?? 900;
       const own = b.team === me;
       if (!own && !sim.isVisibleTo(me, b)) continue;
-      c.save();
-      c.beginPath();
-      c.ellipse(b.x * sx, b.y * sy, R * sx, R * sy, 0, 0, Math.PI * 2);
-      c.fillStyle = own ? 'rgba(100, 220, 255, 0.09)' : 'rgba(255, 106, 88, 0.08)';
-      c.fill();
-      c.strokeStyle = own ? 'rgba(120, 232, 255, 0.72)' : 'rgba(255, 140, 122, 0.6)';
-      c.lineWidth = 1.5;
-      c.setLineDash([5, 4]);
-      c.stroke();
-      c.restore();
+      radars.push({ x: b.x, y: b.y, r: b.def.sensorRadius ?? 900, own });
     }
 
     // Blueprints
+    const blueprints: MinimapRect[] = [];
     for (const bp of sim.blueprints) {
       if (bp.team !== me && !sim.isPositionVisibleTo(me, bp.x, bp.y, bp.def.radius)) continue;
-      const size = bp.kind === 'factory' ? 8 : 5;
-      c.strokeStyle = bp.team === 0 ? 'rgba(147,255,226,0.65)' : 'rgba(255,180,163,0.65)';
-      c.lineWidth = 1.4;
-      c.strokeRect(bp.x * sx - size / 2, bp.y * sy - size / 2, size, size);
+      blueprints.push({ x: bp.x, y: bp.y, size: minimapBlueprintSize(bp.kind), team: bp.team });
     }
 
     // Buildings
+    const buildings: MinimapRect[] = [];
     for (const b of sim.buildings) {
       if (b.dead) continue;
       if (b.team !== me && !sim.isVisibleTo(me, b)) continue;
-      const size = b.kind === 'factory' ? 10 : b.kind === 'turret' || b.kind === 'pdd' ? 6 : 7;
-      c.fillStyle = b.team === 0 ? '#2fe3c0' : '#ff6a58';
-      c.strokeStyle = 'rgba(3,12,16,0.9)';
-      c.lineWidth = 1.5;
-      c.fillRect(b.x * sx - size / 2, b.y * sy - size / 2, size, size);
-      c.strokeRect(b.x * sx - size / 2, b.y * sy - size / 2, size, size);
+      buildings.push({ x: b.x, y: b.y, size: minimapBuildingSize(b.kind), team: b.team });
     }
 
     // Units
+    const units: MinimapUnit[] = [];
     for (const u of sim.units) {
       if (u.dead) continue;
       if (u.team !== me && !sim.isVisibleTo(me, u)) continue;
-      const col = u.team === 0 ? '#66f5d2' : '#ff8a76';
-      c.fillStyle = col;
-      c.beginPath();
-      const r =
-        u.kind === 'commander'
-          ? 5.4
-          : u.kind === 'siege'
-            ? 3.8
-            : u.kind === 'heavy' || u.kind === 'artillery'
-              ? 3.2
-              : u.kind === 'tank' || u.kind === 'missile'
-                ? 2.8
-                : u.kind === 'rocket' || u.kind === 'airscout'
-                  ? 2.4
-                  : u.kind === 'builder'
-                    ? 2.2
-                    : u.kind === 'swarm'
-                      ? 1.7
-                      : 2;
-      c.arc(u.x * sx, u.y * sy, r, 0, Math.PI * 2);
-      c.fill();
-      if (u.kind === 'commander') {
-        c.strokeStyle = u.team === 0 ? '#ffffff' : '#ffe0d8';
-        c.lineWidth = 2;
-        c.stroke();
-        if (u.team !== me) {
-          // Scouted enemy Commander: pulsing red ring on the minimap.
-          const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 220);
-          c.strokeStyle = 'rgba(255, 120, 100, 0.92)';
-          c.lineWidth = 1.6;
-          c.beginPath();
-          c.arc(u.x * sx, u.y * sy, 7.5 + pulse * 2.5, 0, Math.PI * 2);
-          c.stroke();
-          c.fillStyle = '#ffe1d9';
-          c.beginPath();
-          c.arc(u.x * sx, u.y * sy, 1.3, 0, Math.PI * 2);
-          c.fill();
-        }
-      } else if (u.kind === 'airscout') {
-        c.strokeStyle = col;
-        c.lineWidth = 1.2;
-        c.beginPath();
-        c.arc(u.x * sx, u.y * sy, 4.2, 0, Math.PI * 2);
-        c.stroke();
-      }
+      units.push({
+        x: u.x,
+        y: u.y,
+        kind: u.kind,
+        team: u.team,
+        enemyCommander: u.team !== me && u.kind === 'commander',
+        airscout: u.kind === 'airscout',
+      });
     }
 
     // Wrecks: amber rings waiting to be reclaimed.
+    const wrecks: MinimapWreck[] = [];
     for (const w of sim.wrecks) {
       if (ctx.online && !sim.isPositionVisibleTo(me, w.x, w.y, w.radius)) continue;
       const frac = Math.max(0, Math.min(1, w.mass / Math.max(0.01, w.maxMass)));
-      c.beginPath();
-      c.arc(w.x * sx, w.y * sy, 2.6, 0, Math.PI * 2);
-      c.fillStyle = `rgba(255, 195, 92, ${0.28 + 0.42 * frac})`;
-      c.fill();
-      c.strokeStyle = 'rgba(255, 220, 150, 0.85)';
-      c.lineWidth = 1.2;
-      c.stroke();
+      wrecks.push({ x: w.x, y: w.y, frac });
     }
 
     // Under-attack ping on the minimap.
+    let ping: MinimapPing | null = null;
     if (this.attackPing) {
-      const now = performance.now();
-      if (now >= this.attackPing.until) {
-        this.attackPing = null;
-      } else {
-        const px = this.attackPing.x * sx;
-        const py = this.attackPing.y * sy;
-        const phase = (now % 800) / 800;
-        c.beginPath();
-        c.arc(px, py, 3 + phase * 12, 0, Math.PI * 2);
-        c.strokeStyle = `rgba(255, 120, 100, ${0.95 - phase * 0.82})`;
-        c.lineWidth = 2.2;
-        c.stroke();
-        c.fillStyle = '#ff7a68';
-        c.beginPath();
-        c.arc(px, py, 2.4, 0, Math.PI * 2);
-        c.fill();
-        c.strokeStyle = 'rgba(255, 240, 235, 0.9)';
-        c.lineWidth = 1.1;
-        c.stroke();
-      }
+      if (now >= this.attackPing.until) this.attackPing = null;
+      else ping = { x: this.attackPing.x, y: this.attackPing.y, phase: (now % 800) / 800 };
     }
 
     // Camera viewport
     const cam = ctx.camera;
-    const left = (-cam.offsetX / cam.zoom) * sx;
-    const top = (-cam.offsetY / cam.zoom) * sy;
-    const vw = (cam.viewW / cam.zoom) * sx;
-    const vh = (cam.viewH / cam.zoom) * sy;
-    c.save();
-    c.beginPath();
-    c.rect(0, 0, W, H);
-    c.clip();
-    c.strokeStyle = 'rgba(244, 255, 252, 0.92)';
-    c.lineWidth = 2.4;
-    c.strokeRect(left + 1, top + 1, vw - 2, vh - 2);
-    c.strokeStyle = 'rgba(4, 14, 18, 0.55)';
-    c.lineWidth = 1;
-    c.strokeRect(left + 3.4, top + 3.4, vw - 6.8, vh - 6.8);
-    c.restore();
+    const camera = {
+      left: (-cam.offsetX / cam.zoom) * sx,
+      top: (-cam.offsetY / cam.zoom) * sy,
+      width: (cam.viewW / cam.zoom) * sx,
+      height: (cam.viewH / cam.zoom) * sy,
+    };
+
+    drawMinimap(c, {
+      width: W,
+      height: H,
+      terrain: this.minimapTerrain,
+      nodes,
+      radars,
+      blueprints,
+      buildings,
+      units,
+      wrecks,
+      ping,
+      camera,
+    });
   }
 }
