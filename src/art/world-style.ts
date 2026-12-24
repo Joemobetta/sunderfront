@@ -6,11 +6,14 @@
    how a sprite LOOKS (tint, alpha, scale, pop, hover bob, floating text) is
    read from WORLD_STYLE so an art swap can change feel without touching sim
    code. Colours are Pixi numbers (see WORLD in ./palette).
+   Look: high-res 64-bit retro medieval Atlantis-tech steampunk — brass /
+   teal-crystal / gold-ley for Vale, copper / rust / ember for Gloam wreckage,
+   parchment-and-iron UI ink. Sizes, offsets and timings are unchanged.
    ============================================================================ */
 
 export const WORLD_STYLE = {
   /* Sprite drop shadows (texture: src/art/fx-kit.ts drawShadow, baked 96px) */
-  shadowBaseAlpha: 0.82,
+  shadowBaseAlpha: 0.86,
   unitShadowDx: 5,
   unitShadowDy: 7,
   unitShadowW: 3.05,
@@ -28,7 +31,7 @@ export const WORLD_STYLE = {
   buildingShadowDy: 10,
 
   /* Hit feedback */
-  hitFlashTint: 0xfff0e0,
+  hitFlashTint: 0xffe9b8, /* brassBright parchment flash */
   hitFlashTime: 0.13,
   combatMemory: 2.6,
   combatSticky: 0.8,
@@ -49,12 +52,12 @@ export const WORLD_STYLE = {
   buildingFlashScale: 1.035,
 
   /* Blueprint ghost (unbuilt structure) */
-  blueprintTint: 0xffe9b0,
-  blueprintAlpha: 0.3,
-  blueprintActiveBase: 0.34,
+  blueprintTint: 0xa8f2e4, /* teal crystal hologram over brass frame */
+  blueprintAlpha: 0.34,
+  blueprintActiveBase: 0.38,
   blueprintActiveSwing: 0.07,
   blueprintActiveSpeed: 6,
-  blueprintIdleAlpha: 0.24,
+  blueprintIdleAlpha: 0.27,
   blueprintShadowAlpha: 0.3,
   blueprintShadowW: 2.8,
   blueprintShadowH: 2.1,
@@ -62,8 +65,8 @@ export const WORLD_STYLE = {
   blueprintShadowDy: 10,
 
   /* Wreck (destroyed unit/building remnant; shrinks and fades as it is reclaimed) */
-  wreckTint: 0x55635a,
-  wreckAlpha: 0.78,
+  wreckTint: 0x6b5a4a, /* tarnished copper / rusted iron */
+  wreckAlpha: 0.82,
   wreckMinScale: 0.74,
   wreckScaleRange: 0.26,
   wreckMinAlpha: 0.42,
@@ -73,15 +76,15 @@ export const WORLD_STYLE = {
   wreckScorchAlpha: 0.4,
 
   /* Building placement ghost */
-  ghostAlphaValid: 0.86,
-  ghostAlphaInvalid: 0.42,
+  ghostAlphaValid: 0.9,
+  ghostAlphaInvalid: 0.45,
 
   /* Floating world text ("-8 Ley", resource ticks) */
   floatText: {
     fontFamily: 'Georgia, "Times New Roman", serif',
     fontSize: 30,
     fontWeight: '700',
-    strokeColor: 0x12241c,
+    strokeColor: 0x1c2429, /* iron ink, reads on stone + parchment */
     strokeWidth: 6,
     life: 1.15,
     rise: 42,

@@ -3,6 +3,9 @@
 
    LIVE — baked by src/render/textures.ts into the world:
      drawMassNode, drawVentNode, drawShadow.
+   Look: Atlantis-tech steampunk — Vale brass/teal-crystal/gold-ley, Gloam
+   copper/rust/ember spikes, stone/slate/iron plates, parchment cores.
+   Violet: none here (drain elites only, live overlay).
    REFERENCE ONLY — not called by the live game (kept for preview / parity):
      every other function here (projectiles, muzzles, impacts, summon, dome,
      embers, trail, ping, explosion, markers, particles, puffs, beams, radar
@@ -12,7 +15,7 @@
    ============================================================================ */
 import { P, R, C, L } from './models';
 import type { Ctx } from './models';
-import { BASE, CYAN, GLOW, INK, TEAM, VALE } from './palette';
+import { BASE, GLOW, INK, TEAM, VALE } from './palette';
 import type { TeamArt } from './palette';
 /* ============================================================================
    SUNDERFRONT — FULL ARTWORK PASS, PART B: PROJECTILES + EFFECTS + OVERLAY + NODES
@@ -54,15 +57,21 @@ export type NodeKind = 'mass' | 'vent';
 void TEAM; // host parity; draw fns receive the team object as `tm`
 
 /* ---- local palette: the single semantic accents (repo colours, kept) ---- */
-const FX_AMBER = VALE.valeGold;      // Mass / reclaim / shell = Vale gold (magic)
-const FX_AMBER_HOT = VALE.emberOrange; // shell core / exhaust = ember orange (corruption)
+const FX_AMBER = VALE.valeGold;      // Mass / reclaim / shell = gold ley
+const FX_AMBER_HOT = VALE.emberOrange; // Gloam shell core / exhaust
 const FX_RED = VALE.danger;          // danger / enemy commander / low HP
 const FX_GREEN = VALE.confirm;       // repair / confirm
-const FX_CYAN = VALE.wardCyan;       // ward domes / vent / radar sensor
-const FX_WHITE = VALE.textCream;     // hot core = text cream
+const FX_CYAN = VALE.crystal;        // crystal domes / vent / radar sensor
+const FX_WHITE = VALE.parchment;     // hot core = parchment
 const FX_SMOKE = VALE.ash;           // puffs = ash
 const FX_EMBER_RED = VALE.emberRed;  // Gloam embers
-const FX_VIOLET = VALE.gloamViolet;  // enemy elites only, sparingly
+const FX_BRASS = VALE.brass;
+const FX_BRASS_BRIGHT = VALE.brassBright;
+const FX_COPPER = VALE.copper;
+const FX_IRON = VALE.iron;
+const FX_SLATE = VALE.slate;
+const FX_STONE = VALE.stoneLight;
+const FX_CRYSTAL_DEEP = VALE.crystalDeep;
 const FX_TAU = Math.PI * 2;
 
 /* ---- small deterministic helpers ---- */
@@ -143,7 +152,7 @@ function fxGlowDisc(c: Ctx, x: number, y: number, r: number, col: string, alpha?
 export function projTracer(c: Ctx, x1: number, y1: number, x2: number, y2: number, tm: TeamArt, k: number, heavy?: boolean): void {
   const fade = 1 - fxClamp01(k), w = heavy ? 3.4 : 1.9;
   fxLineA(c, x1, y1, x2, y2, (tm.fx ?? tm.main), w + 3.4, fade * 0.22);
-  fxLineA(c, x1, y1, x2, y2, '#ffd97a', w, fade * 0.92);
+  fxLineA(c, x1, y1, x2, y2, FX_WHITE, w, fade * 0.95);
   const head = fxClamp01(k * 2.2), tail = Math.max(0, head - 0.28);
   fxLineA(c, x1 + (x2 - x1) * tail, y1 + (y2 - y1) * tail,
              x1 + (x2 - x1) * head, y1 + (y2 - y1) * head, FX_WHITE, w + 1.6, fade);
@@ -162,15 +171,16 @@ export function projRocket(c: Ctx, x: number, y: number, angle: number, tm: Team
   c.save(); c.translate(x, y); c.rotate(angle);
   const flick = 0.85 + 0.3 * Math.sin(time * 47 + x * 0.1);
   // exhaust flame (behind body, -x)
-  c.save(); c.globalAlpha = 0.38;
-  P(c, [[-4 * s, -3.4 * s], [-21 * s * flick, 0], [-4 * s, 3.4 * s]], FX_AMBER_HOT, null);
+  const vale = tm.main === VALE.player;
+  c.save(); c.globalAlpha = 0.42;
+  P(c, [[-4 * s, -3.4 * s], [-21 * s * flick, 0], [-4 * s, 3.4 * s]], vale ? FX_CYAN : FX_AMBER_HOT, null);
   c.restore();
   c.save(); c.globalAlpha = 0.92;
-  P(c, [[-3 * s, -1.8 * s], [-12 * s * flick, 0], [-3 * s, 1.8 * s]], '#ffd97a', null);
+  P(c, [[-3 * s, -1.8 * s], [-12 * s * flick, 0], [-3 * s, 1.8 * s]], FX_BRASS_BRIGHT, null);
   c.restore();
   // fins (big = twin swept fins, reads as "heavy missile" by shape alone)
-  P(c, [[-8 * s, -2 * s], [-13 * s, -(big ? 8 : 5.5) * s], [-5 * s, -4.5 * s]], tm.dark);
-  P(c, [[-8 * s, 2 * s], [-13 * s, (big ? 8 : 5.5) * s], [-5 * s, 4.5 * s]], tm.dark);
+  P(c, [[-8 * s, -2 * s], [-13 * s, -(big ? 8 : 5.5) * s], [-5 * s, -4.5 * s]], tm.trim ?? tm.dark);
+  P(c, [[-8 * s, 2 * s], [-13 * s, (big ? 8 : 5.5) * s], [-5 * s, 4.5 * s]], tm.trim ?? tm.dark);
   if (big) { // second fin pair, team colour
     P(c, [[-2 * s, -3 * s], [-6 * s, -8.5 * s], [1 * s, -4.5 * s]], tm.main);
     P(c, [[-2 * s, 3 * s], [-6 * s, 8.5 * s], [1 * s, 4.5 * s]], tm.main);
@@ -178,7 +188,7 @@ export function projRocket(c: Ctx, x: number, y: number, angle: number, tm: Team
   // body: dark base dart + team band + glowing nose (repo white body -> base+band)
   P(c, [[11 * s, 0], [2 * s, -3.6 * s], [-8 * s, -3.6 * s], [-8 * s, 3.6 * s], [2 * s, 3.6 * s]], (tm.body ?? BASE));
   P(c, [[4 * s, -3.6 * s], [-3 * s, -3.6 * s], [-3 * s, 3.6 * s], [4 * s, 3.6 * s]], tm.main, null);
-  P(c, [[11 * s, 0], [4 * s, -3.6 * s], [4 * s, 3.6 * s]], '#f2ead8');
+  P(c, [[11 * s, 0], [4 * s, -3.6 * s], [4 * s, 3.6 * s]], FX_WHITE);
   fxGlowDisc(c, 11 * s, 0, (big ? 13 : 9), tm.bright, 0.35);
   C(c, 8.5 * s, 0, big ? 2.8 : 2.2, FX_WHITE, tm.bright);
   c.restore();
@@ -201,7 +211,7 @@ export function projShell(c: Ctx, x: number, y: number, angle: number, tm: TeamA
   fxLineA(c, x - ux * 24 * s, y - uy * 24 * s - lift * 0.8, x, y - lift, (tm.fx ?? tm.main), 4 * s, 0.3);
   fxLineA(c, x - ux * 12 * s, y - uy * 12 * s - lift * 0.92, x, y - lift, (tm.core ?? GLOW), 2 * s, 0.8);
   // shell body: amber glow, hot core, dark band so it is not just a dot
-  fxGlowDisc(c, x, y - lift, 15 * s, FX_AMBER_HOT, 0.45);
+  fxGlowDisc(c, x, y - lift, 15 * s, tm.main === VALE.player ? FX_CYAN : FX_AMBER_HOT, 0.45);
   C(c, x, y - lift, 4.2 * s, (tm.core ?? GLOW), FX_AMBER);
   c.save(); c.translate(x, y - lift); c.rotate(angle);
   P(c, [[-1.5 * s, -4 * s], [1.5 * s, -4 * s], [1.5 * s, 4 * s], [-1.5 * s, 4 * s]], (tm.body ?? BASE), null);
@@ -215,7 +225,7 @@ export function projShell(c: Ctx, x: number, y: number, angle: number, tm: TeamA
 export function fxMuzzle(c: Ctx, x: number, y: number, angle: number, tm: TeamArt, k: number, heavy?: boolean): void { // generic star flash (repo 'muzzle' fx)
   const fade = 1 - fxClamp01(k), r = heavy ? 15 : 9;
   fxDisc(c, x, y, r * (0.55 + 0.45 * fade), tm.main, fade * 0.4);
-  fxDisc(c, x, y, r * 0.5 * fade + 2.2, '#ffd97a', fade * 0.95);
+  fxDisc(c, x, y, r * 0.5 * fade + 2.2, FX_BRASS_BRIGHT, fade * 0.95);
   for (let i = 0; i < 4; i++) { // 4-point star, one spike along the barrel
     const a = angle + i * Math.PI / 2 + 0.5;
     fxLineA(c, x + Math.cos(a) * r * 0.35, y + Math.sin(a) * r * 0.35,
@@ -234,7 +244,7 @@ export function muzzleRocket(c: Ctx, x: number, y: number, angle: number, tm: Te
   P(c, [[-2 * s, -4 * s], [-(26 + 18 * (1 - fade)) * s, 0], [-2 * s, 4 * s]], FX_AMBER_HOT, null);
   c.restore();
   c.save(); c.globalAlpha = fade * 0.9;
-  P(c, [[-2 * s, -2 * s], [-15 * s, 0], [-2 * s, 2 * s]], '#ffd97a', null);
+  P(c, [[-2 * s, -2 * s], [-15 * s, 0], [-2 * s, 2 * s]], FX_BRASS_BRIGHT, null);
   c.restore();
   fxDisc(c, 3 * s, 0, 6 * s * fade + 2, FX_WHITE, fade * 0.9); // ignition flash at tube mouth
   c.restore();
@@ -320,7 +330,7 @@ export function fxDome(c: Ctx, x: number, y: number, r: number, tm: TeamArt, tim
   }
   for (let i = 0; i < 7; i++) { // rim runes
     const an = Math.PI + i * Math.PI / 6;
-    fxDisc(c, x + Math.cos(an) * r, y + Math.sin(an) * r, 2.6, tm.core ?? GLOW, 0.95);
+    fxDisc(c, x + Math.cos(an) * r, y + Math.sin(an) * r, 2.6, i % 2 ? FX_BRASS_BRIGHT : (tm.core ?? FX_CYAN), 0.95);
   }
   c.save(); c.beginPath(); c.ellipse(x, y, r, r * 0.3, 0, 0, FX_TAU);
   c.strokeStyle = FX_CYAN; c.lineWidth = 2.5; c.stroke(); c.restore();
@@ -334,7 +344,7 @@ export function fxEmbers(c: Ctx, x: number, y: number, w: number, h: number, tm:
     const u = (time * sp + ph) % 1;
     const yy = y + h - u * h, xx = x + bx * w + Math.sin(time * 2 + i) * 7;
     const fade = Math.max(0, 1 - Math.abs(u - 0.5) * 1.6);
-    fxDisc(c, xx + u * 12, yy, sz, i % 3 === 0 ? FX_SMOKE : i % 3 === 1 ? FX_AMBER_HOT : FX_EMBER_RED, fade);
+    fxDisc(c, xx + u * 12, yy, sz, i % 3 === 0 ? FX_COPPER : i % 3 === 1 ? FX_AMBER_HOT : FX_EMBER_RED, fade);
   }
 }
 
@@ -378,11 +388,11 @@ export function fxExplosion(c: Ctx, x: number, y: number, radius: number, tm: Te
   const p = fxClamp01(k), ease = fxEaseOut(p), fade = 1 - p;
   const rr = radius * (0.25 + 0.85 * ease);
   fxDisc(c, x, y, radius * (0.45 + 0.35 * ease), tm.bright, fade * 0.36);
-  fxDisc(c, x, y, radius * (0.2 + 0.3 * ease), '#ffd97a', fade * 0.62);
+  fxDisc(c, x, y, radius * (0.2 + 0.3 * ease), FX_BRASS_BRIGHT, fade * 0.62);
   fxRing(c, x, y, rr, tm.main, Math.max(1.2, (big ? 6 : 4) * fade), fade * 0.8);
   fxRing(c, x, y, rr * 0.62, tm.bright, 2.2 * fade + 0.6, fade * 0.6);
   if (big) {
-    fxRing(c, x, y, rr * 1.25, '#ffd97a', 2.2, fade * 0.42);
+    fxRing(c, x, y, rr * 1.25, FX_BRASS_BRIGHT, 2.2, fade * 0.42);
     for (let i = 0; i < 7; i++) { // radial debris rays
       const a = i * 0.9 + radius;
       fxLineA(c, x + Math.cos(a) * rr * 0.5, y + Math.sin(a) * rr * 0.5,
@@ -412,7 +422,7 @@ export function flagMarker(c: Ctx, x: number, y: number, tm: TeamArt, alpha?: nu
 export function fxMarker(c: Ctx, x: number, y: number, mode: MarkerMode, tm: TeamArt, k: number): void {
   const p = fxClamp01(k), fade = 1 - p;
   if (mode === 'attack') {
-    const r = 18 * (0.72 + 0.28 * p), col = '#e8b84b';
+    const r = 18 * (0.72 + 0.28 * p), col = FX_AMBER;
     fxRing(c, x, y, r, col, 2.4, fade * 0.95);
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       fxLineA(c, x + dx * (r + 7), y + dy * (r + 7), x + dx * (r - 3), y + dy * (r - 3),
@@ -526,7 +536,7 @@ export function repairLink(c: Ctx, x1: number, y1: number, x2: number, y2: numbe
   void tm;
   fxDashedLine(c, x1, y1, x2, y2, FX_GREEN, 1.6, 0.32, 8, 7, -time * 22);
   const ph = (time * 1.4 + ((seed || 0) % 6) * 0.21) % 1;    // healing mote (repo)
-  fxDisc(c, x1 + (x2 - x1) * ph, y1 + (y2 - y1) * ph, 3.4, '#f2ead8', 0.9);
+  fxDisc(c, x1 + (x2 - x1) * ph, y1 + (y2 - y1) * ph, 3.4, FX_WHITE, 0.9);
   // plus-sign sparkle at the patient end, so "healing" reads by shape
   const tw = 0.6 + 0.4 * Math.sin(time * 5 + (seed || 0));
   fxLineA(c, x2 - 5 * tw, y2 - 12, x2 + 5 * tw, y2 - 12, FX_GREEN, 2.4, 0.9);
@@ -554,12 +564,12 @@ export function selectionRing(c: Ctx, x: number, y: number, r: number, tm: TeamA
   }
 }
 export function hoverRing(c: Ctx, x: number, y: number, r: number, time: number): void {
-  fxRing(c, x, y, r, '#f2ead8', 1.8, 0.42 + 0.14 * Math.sin(time * 5));
+  fxRing(c, x, y, r, FX_WHITE, 1.8, 0.42 + 0.14 * Math.sin(time * 5));
 }
 export function orderLine(c: Ctx, x1: number, y1: number, x2: number, y2: number, mode: OrderMode, tm: TeamArt, time: number): void {
   // repo colours: move shallow teal, attackMove gold, attack ember orange, reclaim gold
-  const col = mode === 'attackMove' ? '#e8b84b' : mode === 'attack' ? '#e06a2c'
-            : mode === 'reclaim' ? FX_AMBER : mode === 'rally' ? '#57b368' : '#3fa08f';
+  const col = mode === 'attackMove' ? FX_AMBER : mode === 'attack' ? '#e06a2c'
+            : mode === 'reclaim' ? FX_AMBER : mode === 'rally' ? FX_GREEN : FX_CRYSTAL_DEEP;
   fxDashedLine(c, x1, y1, x2, y2, col, 1.6, mode === 'rally' ? 0.5 : 0.26,
                mode === 'rally' ? 14 : 9, mode === 'rally' ? 10 : 8, -time * 26);
   if (mode === 'rally') flagMarker(c, x2, y2, tm, 0.9);
@@ -574,7 +584,7 @@ export function healthBar(c: Ctx, x: number, y: number, w: number, ratio: number
   const col = pct > 0.32 ? tm.main : pct > 0.16 ? FX_AMBER : FX_RED;
   R(c, x - w / 2 - 1.6, y - h / 2 - 1.6, w + 3.2, h + 3.2, 3, 'rgba(18,36,28,0.78)');
   if (highlight) {
-    c.save(); c.globalAlpha = 0.6; c.strokeStyle = '#f2ead8'; c.lineWidth = 1.2;
+    c.save(); c.globalAlpha = 0.9; c.strokeStyle = FX_BRASS; c.lineWidth = 1.6;
     c.beginPath(); c.roundRect(x - w / 2 - 1.6, y - h / 2 - 1.6, w + 3.2, h + 3.2, 3);
     c.stroke(); c.restore();
   }
@@ -622,8 +632,8 @@ export function blueprintBar(c: Ctx, x: number, y: number, w: number, progress: 
 export function pausedTicks(c: Ctx, x: number, y: number, scale: number, time: number): void { // "paused" || above an inactive blueprint
   const s = scale == null ? 1 : scale;
   const a = 0.7 + 0.15 * Math.sin(time * 3);
-  fxLineA(c, x - 4 * s, y - 3 * s, x - 4 * s, y + 3 * s, '#b8c4b0', 2.6 * s, a);
-  fxLineA(c, x + 4 * s, y - 3 * s, x + 4 * s, y + 3 * s, '#b8c4b0', 2.6 * s, a);
+  fxLineA(c, x - 4 * s, y - 3 * s, x - 4 * s, y + 3 * s, FX_STONE, 2.6 * s, a);
+  fxLineA(c, x + 4 * s, y - 3 * s, x + 4 * s, y + 3 * s, FX_STONE, 2.6 * s, a);
 }
 
 /* Wreck ring: amber arc = Mass left (repo r = wreck.radius+12), pulsing
@@ -646,7 +656,7 @@ export function enemyCommanderMarker(c: Ctx, x: number, y: number, r: number, ti
   fxRing(c, x, y, rr + 7, FX_RED, 5, 0.12 + pulse * 0.08);
   const my = y - r - 50 - pulse * 4, d = 9;
   fxDiamond(c, x, my, d, FX_RED, 0.95);
-  fxDisc(c, x, my, 3.4, FX_VIOLET, 0.95); /* Gloam violet: enemy elite only */
+  fxDisc(c, x, my, 3.4, FX_COPPER, 0.95); fxDisc(c, x, my, 1.6, FX_WHITE, 0.95); /* copper core — violet is drain-only */
   c.save(); c.globalAlpha = 0.9; c.strokeStyle = FX_RED; c.lineWidth = 2.6;
   c.lineCap = 'round'; c.lineJoin = 'round';
   c.beginPath(); c.moveTo(x - 5, my + 17); c.lineTo(x, my + 23); c.lineTo(x + 5, my + 17);
@@ -661,7 +671,7 @@ export function nodePulse(c: Ctx, x: number, y: number, r: number, kind: NodeKin
   if (kind === 'mass' && rich) fxRing(c, x, y, r + 14 + pulse * 3.5, col, 1.5, 0.12 + pulse * 0.12);
 }
 export function attackReticle(c: Ctx, x: number, y: number, time: number): void { // attack-move cursor reticle (repo)
-  const r = 15 + Math.sin(time * 6) * 2, col = '#e8b84b';
+  const r = 15 + Math.sin(time * 6) * 2, col = FX_AMBER;
   fxRing(c, x, y, r, col, 2, 0.9);
   fxDisc(c, x, y, 2.4, col, 0.95);
   for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -670,7 +680,7 @@ export function attackReticle(c: Ctx, x: number, y: number, time: number): void 
 }
 export function placementRing(c: Ctx, x: number, y: number, r: number, valid: boolean, snapped: boolean, time: number): void { // building placement ghost ring
   void time;
-  const col = valid ? '#57b368' : FX_RED;
+  const col = valid ? FX_GREEN : FX_RED;
   fxDisc(c, x, y, r, col, 0.1);
   fxRing(c, x, y, r, col, 2.6, 0.95);
   fxDisc(c, x, y, 5, col, 0.8);
@@ -693,8 +703,11 @@ export function rangeRing(c: Ctx, x: number, y: number, r: number, tm: TeamArt, 
 }
 export function scorchDecal(c: Ctx, x: number, y: number, r: number, alpha?: number, seed?: number): void { // persistent scorch under explosion/wreck
   const a = alpha == null ? 0.3 : alpha;
-  c.save(); c.globalAlpha = a;
+  c.save(); c.globalAlpha = a * 0.5;
   c.beginPath(); c.ellipse(x + 2, y + 3, r, r * 0.74, 0, 0, FX_TAU);
+  c.fillStyle = FX_COPPER; c.fill(); c.restore();
+  c.save(); c.globalAlpha = a;
+  c.beginPath(); c.ellipse(x + 2, y + 3, r * 0.82, r * 0.6, 0, 0, FX_TAU);
   c.fillStyle = '#2a1f1c'; c.fill(); c.restore();
   const rng = fxRng(seed == null ? 23 : seed); // cracked edge ticks
   for (let i = 0; i < 7; i++) {
@@ -705,7 +718,7 @@ export function scorchDecal(c: Ctx, x: number, y: number, r: number, alpha?: num
 }
 export function damageFlash(c: Ctx, x: number, y: number, r: number, k: number, tm: TeamArt): void { // hit feedback ring (repo: sprite tint+scale pop)
   const fade = 1 - fxClamp01(k);
-  fxRing(c, x, y, r * (0.8 + 0.35 * fxEaseOut(k)), '#ffd97a', 3, fade * 0.8);
+  fxRing(c, x, y, r * (0.8 + 0.35 * fxEaseOut(k)), FX_BRASS_BRIGHT, 3, fade * 0.8);
   fxDisc(c, x, y, r * 0.7, tm.bright, fade * 0.18);
 }
 
@@ -718,10 +731,29 @@ export function damageFlash(c: Ctx, x: number, y: number, r: number, k: number, 
    ============================================================================ */
 export function drawMassNode(c: Ctx, x: number, y: number, r: number, rich: boolean, time?: number, seed?: number): void {
   const t = time || 0; void seed; // layout is fixed-formula (repo), seed reserved
-  // scorched crater
+  // Ancient Atlantis plate: slate octagon, stone rim, brass inlay ring + rivets
   fxGlowDisc(c, x, y + 1, r, INK, 0.55);
-  c.save(); c.beginPath(); c.ellipse(x, y + 1, r * 0.92, r * 0.84, 0, 0, FX_TAU);
-  c.fillStyle = 'rgba(42,31,28,0.55)'; c.fill(); c.restore();
+  const plate: Array<[number, number]> = [];
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 + Math.PI / 8;
+    plate.push([x + Math.cos(a) * r * 0.94, y + 1 + Math.sin(a) * r * 0.86]);
+  }
+  P(c, plate, FX_SLATE, INK, 3);
+  const inner: Array<[number, number]> = [];
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 + Math.PI / 8;
+    inner.push([x + Math.cos(a) * r * 0.8, y + 1 + Math.sin(a) * r * 0.72]);
+  }
+  P(c, inner, FX_IRON, FX_STONE, 1.6);
+  fxRing(c, x, y + 1, r * 0.68, FX_BRASS, 2.4, 0.85);
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 + Math.PI / 8;
+    fxDisc(c, x + Math.cos(a) * r * 0.87, y + 1 + Math.sin(a) * r * 0.79, 2.2, FX_BRASS_BRIGHT, 0.95);
+    fxLineA(c, x + Math.cos(a) * r * 0.68, y + 1 + Math.sin(a) * r * 0.62,
+               x + Math.cos(a) * r * 0.8, y + 1 + Math.sin(a) * r * 0.72, FX_BRASS, 2, 0.7);
+  }
+  c.save(); c.beginPath(); c.ellipse(x, y + 1, r * 0.62, r * 0.56, 0, 0, FX_TAU);
+  c.fillStyle = 'rgba(42,31,28,0.5)'; c.fill(); c.restore();
   for (let i = 0; i < 9; i++) { // cracks, alternating gold-lit / dark (repo)
     const a = i * 0.71 + (rich ? 4.7 : 2.3);
     fxLineA(c, x + Math.cos(a) * r * 0.4, y + Math.sin(a) * r * 0.4,
@@ -744,11 +776,11 @@ export function drawMassNode(c: Ctx, x: number, y: number, r: number, rich: bool
     c.save(); c.shadowColor = FX_AMBER; c.shadowBlur = rich ? 10 : 7;
     P(c, [[base, -wid * 0.28], [len * 0.42, -wid / 2], [len * 0.86, -wid * 0.22], [len, 0],
           [len * 0.58, wid * 0.36], [base, wid * 0.28]],
-      bright > 0.95 ? '#ffd97a' : rich ? '#e8b84b' : '#e8b84b', INK, 1.7);
+      bright > 0.95 ? FX_BRASS_BRIGHT : rich ? FX_AMBER : FX_AMBER, INK, 1.7);
     c.restore();
     P(c, [[base, 0], [len * 0.58, wid * 0.36], [len, 0], [len * 0.86, -wid * 0.22],
-          [len * 0.42, -wid / 2]], 'rgba(138,74,43,0.42)', 'rgba(42,31,28,0.6)', 1.1); // facet
-    fxLineA(c, base + 1, -wid * 0.12, len - 2.5, -0.6, '#f2ead8', 1.5, 0.72);      // edge light
+          [len * 0.42, -wid / 2]], 'rgba(154,90,52,0.5)', 'rgba(42,31,28,0.6)', 1.1); // facet
+    fxLineA(c, base + 1, -wid * 0.12, len - 2.5, -0.6, FX_WHITE, 1.6, 0.8);       // parchment edge light
     c.restore();
   };
   for (const s of shards) crystal(s.x, s.y, s.ang, s.len, s.wid, 0.8);
@@ -757,11 +789,11 @@ export function drawMassNode(c: Ctx, x: number, y: number, r: number, rich: bool
   for (let i = 0; i < (rich ? 7 : 4); i++) { // sparkle motes (twinkle if time given)
     const a = i * 1.7 + (rich ? 4.7 : 2.3), rr = r * (0.4 + ((i * 11) % 17) / 50);
     const tw = t ? 0.55 + 0.45 * Math.sin(t * 3 + i * 1.9) : 1;
-    fxDisc(c, x + Math.cos(a) * rr, y + Math.sin(a) * rr, 1.5, GLOW, tw);
+    fxDisc(c, x + Math.cos(a) * rr, y + Math.sin(a) * rr, 1.7, i % 3 === 0 ? FX_CYAN : GLOW, tw);
   }
   if (rich) { // rich = double gold arc brackets (repo) — reads "more" by shape
-    fxArc(c, x, y + 1, r * 0.86, 0.4, 1.4, '#ffd97a', 2.2, 0.5);
-    fxArc(c, x, y + 1, r * 0.86, 3.5, 4.5, '#ffd97a', 2.2, 0.35);
+    fxArc(c, x, y + 1, r * 0.86, 0.4, 1.4, FX_BRASS_BRIGHT, 2.2, 0.5);
+    fxArc(c, x, y + 1, r * 0.86, 3.5, 4.5, FX_BRASS_BRIGHT, 2.2, 0.35);
     fxArc(c, x, y + 1, r * 0.95, 2.2, 2.9, FX_AMBER, 2.6, 0.55);
     fxArc(c, x, y + 1, r * 0.95, 5.3, 6.0, FX_AMBER, 2.6, 0.55);
   }
@@ -770,8 +802,15 @@ export function drawMassNode(c: Ctx, x: number, y: number, r: number, rich: bool
 export function drawVentNode(c: Ctx, x: number, y: number, r: number, time?: number, seed?: number): void {
   const t = time || 0;
   fxGlowDisc(c, x, y + 1, r, '#2a1f1c', 0.6); // scorched base
-  c.save(); c.beginPath(); c.ellipse(x, y + 1, r * 0.92, r * 0.86, 0, 0, FX_TAU);
-  c.fillStyle = 'rgba(18,36,28,0.55)'; c.fill(); c.restore();
+  const plate: Array<[number, number]> = [];
+  for (let i = 0; i < 10; i++) {
+    const a = i * Math.PI / 5 + 0.2;
+    plate.push([x + Math.cos(a) * r * 0.94, y + 1 + Math.sin(a) * r * 0.88]);
+  }
+  P(c, plate, FX_SLATE, INK, 3);
+  fxRing(c, x, y + 1, r * 0.86, FX_BRASS, 2.4, 0.85);
+  c.save(); c.beginPath(); c.ellipse(x, y + 1, r * 0.8, r * 0.74, 0, 0, FX_TAU);
+  c.fillStyle = 'rgba(18,36,28,0.5)'; c.fill(); c.restore();
   const poly = (rr: number, n: number, rot: number, fill: string, stroke: string, lw: number): void => {
     const pts: Array<[number, number]> = [];
     for (let i = 0; i < n; i++) {
@@ -780,23 +819,24 @@ export function drawVentNode(c: Ctx, x: number, y: number, r: number, time?: num
     }
     P(c, pts, fill, stroke, lw);
   };
-  poly(r * 0.8, 10, 0.2, BASE, INK, 3.2);                    // containment ring (dark base)
-  poly(r * 0.68, 10, 0.2, '#1e3a2f', 'rgba(111,216,210,0.35)', 1.5);
+  poly(r * 0.8, 10, 0.2, FX_IRON, FX_BRASS, 3.2);            // brass containment ring
+  poly(r * 0.68, 10, 0.2, FX_SLATE, 'rgba(57,213,192,0.5)', 1.6);
   for (let i = 0; i < 5; i++) { // ring segments
     const a = (i / 5) * FX_TAU + 0.35 + t * 0.15;
-    fxArc(c, x, y, r * 0.74, a, a + 0.62, i % 2 ? '#1e3a2f' : '#1f6f6b', 4.2, 1);
+    fxArc(c, x, y, r * 0.74, a, a + 0.62, i % 2 ? FX_COPPER : FX_CRYSTAL_DEEP, 4.4, 1);
   }
   for (let i = 0; i < 8; i++) { // intake slots with cyan slit
     const a = (i / 8) * FX_TAU + 0.15;
     c.save(); c.translate(x, y); c.rotate(a);
-    R(c, r * 0.34, -r * 0.062, r * 0.24, r * 0.124, 2, '#12241c');
+    R(c, r * 0.34, -r * 0.062, r * 0.24, r * 0.124, 2, FX_IRON);
     fxLineA(c, r * 0.4, 0, r * 0.52, 0, FX_CYAN, 1.3, 0.5);
     c.restore();
   }
   fxGlowDisc(c, x, y, r * 0.52, FX_CYAN, 0.55);
-  C(c, x, y, r * 0.37, '#1f6f6b', FX_CYAN);                  // deep core well
+  C(c, x, y, r * 0.4, FX_BRASS, FX_BRASS_BRIGHT);                  // brass core collar
+  C(c, x, y, r * 0.37, FX_CRYSTAL_DEEP, FX_CYAN);                  // deep crystal well
   C(c, x, y, r * 0.31, FX_CYAN, FX_CYAN);
-  C(c, x, y, r * 0.18, CYAN, null);
+  C(c, x, y, r * 0.18, FX_CYAN, null);
   for (let i = 0; i < 3; i++) { // swirl arcs (rotate slowly if time given)
     const a = i * 2.09 + t * 0.8;
     fxArc(c, x, y, r * (0.16 + i * 0.05), a, a + 1.35, 'rgba(31,111,107,0.65)', 2.2, 1);
@@ -804,10 +844,10 @@ export function drawVentNode(c: Ctx, x: number, y: number, r: number, time?: num
   fxDisc(c, x, y, r * 0.084, FX_WHITE, 1);
   for (let i = 0; i < 10; i++) { // bolts
     const a = (i / 10) * FX_TAU + 0.2 + Math.PI / 10;
-    fxDisc(c, x + Math.cos(a) * r * 0.63, y + Math.sin(a) * r * 0.63, 1.3, '#b8c4b0', 0.9);
+    fxDisc(c, x + Math.cos(a) * r * 0.63, y + Math.sin(a) * r * 0.63, 1.7, FX_BRASS_BRIGHT, 0.95);
   }
   for (const [dx, dy] of [[-0.56, -0.48], [0.58, -0.44], [-0.54, 0.5], [0.54, 0.52]]) {
-    fxDisc(c, x + dx * r, y + dy * r, 1.7, CYAN, 0.9);      // corner light nodes
+    fxDisc(c, x + dx * r, y + dy * r, 1.9, FX_CYAN, 0.95);     // corner crystal nodes
   }
   void seed;
 }
@@ -817,9 +857,9 @@ export function drawVentNode(c: Ctx, x: number, y: number, r: number, time?: num
 export function drawShadow(c: Ctx, x: number, y: number, w: number, h: number, alpha?: number): void {
   c.save(); c.translate(x, y); c.scale(1, h / w);
   const g = c.createRadialGradient(0, 0, w * 0.04, 0, 0, w / 2);
-  g.addColorStop(0, 'rgba(0,0,0,0.62)');
-  g.addColorStop(0.55, 'rgba(0,0,0,0.32)');
-  g.addColorStop(1, 'rgba(0,0,0,0)');
+  g.addColorStop(0, 'rgba(10,18,20,0.66)');
+  g.addColorStop(0.55, 'rgba(10,18,20,0.34)');
+  g.addColorStop(1, 'rgba(10,18,20,0)');
   c.globalAlpha = alpha == null ? 0.82 : alpha;
   c.beginPath(); c.arc(0, 0, w / 2, 0, FX_TAU); c.fillStyle = g; c.fill();
   c.restore();
@@ -865,9 +905,9 @@ export const FX_META: ReadonlyArray<readonly [string, string, string]> = [
   ['wreckRing', 'Wreck ring', 'Amber Mass-left arc + pip'],
   ['pausedTicks', 'Paused ticks', '|| over inactive blueprint'],
   ['enemyCommander', 'Enemy Commander marker', 'Red dashed ring, diamond, chevron'],
-  ['massNode', 'Mass node', 'Amber crystal cluster (112px)'],
+  ['massNode', 'Mass node', 'Gold-ley crystals on brass-inlaid stone plate (112px)'],
   ['massRichNode', 'Mass node — rich', 'Bigger cluster, arc brackets (124px)'],
-  ['ventNode', 'Vent node', 'Ringed ward-cyan vent, swirl core (100px)'],
+  ['ventNode', 'Vent node', 'Brass containment ring, crystal swirl core (100px)'],
   ['shadow', 'Drop shadow', 'Soft ellipse, bakeable 96px'],
   ['nodePulse', 'Node pulse', 'Free-node ground pulse ring'],
   ['attackReticle', 'Attack reticle', 'Attack-move cursor'],

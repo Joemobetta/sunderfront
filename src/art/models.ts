@@ -92,6 +92,428 @@ function teamDraws<K extends string>(table: Record<K, TeamDraw>): Record<K, Mode
 function tread(c: Ctx, x: number, y: number, w: number, h: number, t: TeamArt): void {
   R(c, x, y, w, h, Math.min(5, h / 2), (t.body ?? BASE));
   for (let dx = x + 7; dx < x + w - 3; dx += 8) L(c, dx, y + 2.5, dx, y + h - 2.5, t.dark, 2.4);
+  L(c, x + 3, y + h / 2, x + w - 3, y + h / 2, metal(t), 1.6); /* brass/copper track spine */
+  for (let dx = x + 7; dx < x + w - 3; dx += 16) rivet(c, dx, y + h / 2, t, 1.5);
+}
+
+
+/* ============================================================================
+   ATLANTIS-TECH STEAMPUNK DETAIL (approved style conversion)
+   High-res 64-bit retro medieval: mossy stone plates, brass (Vale) / copper
+   (Gloam) rivets, gears and pipes, teal crystal cores (Vale) vs ember
+   cracks and spikes (Gloam), gold accents. Shared private helpers only;
+   detailModel() is called from drawModel() AND registerModelTextures() so
+   merged draws and live baked textures match, turret detail rides in
+   turretTierPips(), Warden/generator/teamShape/tierOverlay call their own
+   detail in place. Deterministic: no Math.random, no timers/animation.
+   All anchors stay inside MODEL_HALF (tier/team markers keep their existing
+   1.18x envelope); strokes/rivets are sized to read at 24 px.
+   ============================================================================ */
+function gloam(t: TeamArt): boolean { return t.id === 1; }
+function metal(t: TeamArt): string { return t.trim ?? (gloam(t) ? VALE.copper : VALE.brass); }
+function metalHi(t: TeamArt): string { return gloam(t) ? VALE.emberOrange : VALE.brassBright; }
+function stoneCol(t: TeamArt): string { return gloam(t) ? VALE.slate : VALE.stoneLight; }
+function coreCol(t: TeamArt): string { return t.core ?? GLOW; }
+function dot(c: Ctx, x: number, y: number, r: number, fill: string): void {
+  c.beginPath(); c.arc(x, y, r, 0, 7); c.fillStyle = fill; c.fill();
+}
+function rivet(c: Ctx, x: number, y: number, t: TeamArt, r = 1.7): void {
+  dot(c, x, y, r, metal(t)); dot(c, x - r * 0.3, y - r * 0.3, r * 0.45, metalHi(t));
+}
+function rivetRow(c: Ctx, x1: number, y1: number, x2: number, y2: number, n: number, t: TeamArt): void {
+  for (let i = 0; i < n; i++) {
+    const k = n === 1 ? 0.5 : i / (n - 1);
+    rivet(c, x1 + (x2 - x1) * k, y1 + (y2 - y1) * k, t);
+  }
+}
+/* Toothed brass/copper gear with glowing hub — the steampunk signature. */
+function gear(c: Ctx, x: number, y: number, r: number, t: TeamArt, teeth = 8): void {
+  for (let i = 0; i < teeth; i++) {
+    const a = i * Math.PI * 2 / teeth + 0.39;
+    L(c, x + Math.cos(a) * r * 0.68, y + Math.sin(a) * r * 0.68,
+         x + Math.cos(a) * r, y + Math.sin(a) * r, metal(t), Math.max(2, r * 0.34));
+  }
+  c.beginPath(); c.arc(x, y, r * 0.7, 0, 7);
+  c.strokeStyle = metal(t); c.lineWidth = Math.max(1.8, r * 0.3); c.stroke();
+  c.beginPath(); c.arc(x, y, r * 0.42, 0, 7);
+  c.strokeStyle = VALE.iron; c.lineWidth = 1.6; c.stroke();
+  dot(c, x, y, Math.max(1.6, r * 0.26), coreCol(t));
+}
+/* Iron pipe with a brass/copper core line and riveted joints. */
+function pipe(c: Ctx, pts: number[][], t: TeamArt, w = 4.2): void {
+  for (const [col, lw] of [[VALE.iron, w], [metal(t), w * 0.4]] as [string, number][]) {
+    c.beginPath();
+    pts.forEach((pt, i) => (i ? c.lineTo(pt[0], pt[1]) : c.moveTo(pt[0], pt[1])));
+    c.strokeStyle = col; c.lineWidth = lw; c.lineCap = 'round'; c.lineJoin = 'round'; c.stroke();
+  }
+  for (const pt of pts) rivet(c, pt[0], pt[1], t, 1.5);
+}
+/* Faceted crystal shard (Vale teal / Gloam ember), tip along unit (dx,dy). */
+function shard(c: Ctx, x: number, y: number, s: number, t: TeamArt, dx = 0, dy = -1): void {
+  const px = -dy, py = dx, col = gloam(t) ? VALE.emberOrange : VALE.crystal;
+  c.save(); c.shadowColor = col; c.shadowBlur = 7;
+  P(c, [[x + dx * s, y + dy * s], [x + px * s * 0.42, y + py * s * 0.42],
+        [x - dx * s * 0.35, y - dy * s * 0.35], [x - px * s * 0.42, y - py * s * 0.42]], col, INK, 1.4);
+  c.restore();
+  L(c, x + dx * s * 0.85, y + dy * s * 0.85, x - dx * s * 0.2, y - dy * s * 0.2,
+    gloam(t) ? VALE.brightGold : VALE.textCream, 1.5);
+  if (!gloam(t)) L(c, x, y, x + px * s * 0.42, y + py * s * 0.42, VALE.crystalDeep, 1.4);
+}
+/* Ancient stone plate: pale mossy stone (Vale) / dark slate (Gloam),
+   metal-bound edge, corner rivets, one chisel seam. */
+function plate(c: Ctx, x: number, y: number, w: number, h: number, t: TeamArt): void {
+  c.save(); c.globalAlpha = 0.94;
+  c.beginPath(); c.roundRect(x, y, w, h, Math.min(4, h / 2));
+  c.fillStyle = stoneCol(t); c.fill();
+  c.strokeStyle = metal(t); c.lineWidth = 1.9; c.stroke(); c.restore();
+  L(c, x + 3, y + h / 2, x + w - 3, y + h / 2, gloam(t) ? VALE.iron : VALE.paleMoss, 1.5);
+  rivet(c, x + 3.4, y + 3.4, t, 1.4); rivet(c, x + w - 3.4, y + 3.4, t, 1.4);
+  rivet(c, x + 3.4, y + h - 3.4, t, 1.4); rivet(c, x + w - 3.4, y + h - 3.4, t, 1.4);
+}
+function moss(c: Ctx, x: number, y: number, s: number): void {
+  dot(c, x, y, s * 0.55, VALE.paleMoss); dot(c, x + s * 0.7, y + s * 0.25, s * 0.42, VALE.moss);
+  dot(c, x - s * 0.65, y + s * 0.3, s * 0.38, VALE.moss); dot(c, x + s * 0.15, y - s * 0.4, s * 0.34, VALE.paleMoss);
+}
+function crack(c: Ctx, x: number, y: number, s: number, t: TeamArt): void {
+  const pts = [[x - s, y - s * 0.4], [x - s * 0.3, y + s * 0.1], [x + s * 0.25, y - s * 0.25], [x + s, y + s * 0.35]];
+  for (const [col, lw] of [[VALE.rust, 2.6], [VALE.emberOrange, 1.5]] as [string, number][]) {
+    c.beginPath();
+    pts.forEach((pt, i) => (i ? c.lineTo(pt[0], pt[1]) : c.moveTo(pt[0], pt[1])));
+    c.strokeStyle = col; c.lineWidth = lw; c.lineCap = 'round'; c.stroke();
+  }
+  L(c, x - s * 0.3, y + s * 0.1, x - s * 0.55, y + s * 0.75, VALE.emberOrange, 1.4);
+  dot(c, x + s * 0.25, y - s * 0.25, 1.6, coreCol(t));
+}
+/* Team weathering: living moss (Vale) vs ember cracks (Gloam). */
+function weather(c: Ctx, x: number, y: number, s: number, t: TeamArt): void {
+  if (gloam(t)) crack(c, x, y, s, t); else moss(c, x, y, s);
+}
+/* Gloam rear/side spike with copper edge; Vale gets a brass leaf fin. */
+function fin(c: Ctx, x: number, y: number, dx: number, dy: number, s: number, t: TeamArt): void {
+  const px = -dy, py = dx;
+  P(c, [[x + px * s * 0.4, y + py * s * 0.4], [x + dx * s, y + dy * s],
+        [x - px * s * 0.4, y - py * s * 0.4]], gloam(t) ? VALE.char : metal(t), INK, 1.5);
+  L(c, x, y, x + dx * s * 0.9, y + dy * s * 0.9, metalHi(t), 1.7);
+}
+/* Visible tier progression at a kind anchor: T1 rivet, T2 gear,
+   T3 gear + glowing crystal/ember shard + core ring. */
+function tierBits(c: Ctx, t: TeamArt, tier: Tier, x: number, y: number, r = 6): void {
+  if (tier >= 2) gear(c, x, y, r, t);
+  else rivet(c, x, y, t, 2);
+  if (tier === 3) {
+    c.save(); c.shadowColor = coreCol(t); c.shadowBlur = 9;
+    c.beginPath(); c.arc(x, y, r + 2.6, 0, 7);
+    c.strokeStyle = coreCol(t); c.lineWidth = 2; c.stroke(); c.restore();
+    shard(c, x, y - r - 3, r * 0.95, t);
+  }
+}
+/* Brass/copper socket collar: riveted ring around a turret/gun socket. */
+function collar(c: Ctx, x: number, y: number, r: number, t: TeamArt, tier: Tier): void {
+  c.beginPath(); c.arc(x, y, r, 0, 7);
+  c.strokeStyle = metal(t); c.lineWidth = 3; c.stroke();
+  c.beginPath(); c.arc(x, y, r - 2.6, 0, 7);
+  c.strokeStyle = gloam(t) ? VALE.rust : VALE.crystalDeep; c.lineWidth = 1.6; c.stroke();
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3 + 0.52;
+    rivet(c, x + Math.cos(a) * r, y + Math.sin(a) * r, t, 1.5);
+  }
+  if (tier === 3) { shard(c, x - r, y, 6, t, -1, 0); shard(c, x + r, y, 6, t, 1, 0); }
+}
+
+/* Per-kind on-body detail. Anchors avoid turret/gun pivots and glowing
+   cores so merged and split-baked art both stay readable. */
+function detailModel(c: Ctx, kind: ModelKind, t: TeamArt, tier: Tier): void {
+  const g = gloam(t);
+  switch (kind) {
+    case 'commander':
+      plate(c, -23, 2, 9, 13, t); plate(c, 14, 2, 9, 13, t);
+      collar(c, 0, -5, 11, t, tier);
+      pipe(c, [[-18, 16], [0, 19], [18, 16]], t);
+      weather(c, -19, -12, 4, t); weather(c, 19, 20, 3.4, t);
+      tierBits(c, t, tier, -18, 9, 5.5); tierBits(c, t, tier, 18, 9, 5.5);
+      break;
+    case 'scout':
+      band2(c, 16, -4.5, 16, 4.5, t); rivetRow(c, 8, 0, -12, 0, 4, t);
+      pipe(c, [[2, -6], [-14, -14]], t, 3.4); pipe(c, [[2, 6], [-14, 14]], t, 3.4);
+      weather(c, -16, -13, 3.6, t); weather(c, -16, 13, 3.6, t);
+      fin(c, -20, 0, -1, 0, 7, t);
+      tierBits(c, t, tier, -7, 0, 5);
+      break;
+    case 'raider':
+      rivetRow(c, -22, -22, -4, -9, 4, t); rivetRow(c, -22, 22, -4, 9, 4, t);
+      pipe(c, [[-20, -20], [-2, -7], [12, -3]], t, 3.4);
+      pipe(c, [[-20, 20], [-2, 7], [12, 3]], t, 3.4);
+      band2(c, 20, -3.5, 20, 3.5, t); band2(c, 26, -3, 26, 3, t);
+      weather(c, -14, -18, 3.8, t); weather(c, -14, 18, 3.8, t);
+      tierBits(c, t, tier, -3, -13, 5); tierBits(c, t, tier, -3, 13, 5);
+      if (tier === 3) { shard(c, -23, -24, 6, t, -0.7, -0.7); shard(c, -23, 24, 6, t, -0.7, 0.7); }
+      break;
+    case 'tank':
+      collar(c, -2, 0, 13, t, tier);
+      plate(c, 15, -7, 9, 14, t);
+      rivetRow(c, -18, -10, 10, -10, 5, t); rivetRow(c, -18, 10, 10, 10, 5, t);
+      pipe(c, [[-19, -6], [-19, 6]], t, 3.6);
+      weather(c, -16, -16, 4, t); weather(c, 12, 16, 3.6, t);
+      tierBits(c, t, tier, -16, 0, 5.5);
+      break;
+    case 'rocket':
+      band2(c, -2, -14, -2, 14, t); band2(c, 12, -14, 12, 14, t);
+      plate(c, -23, -6, 10, 12, t);
+      pipe(c, [[-17, 8], [-6, 12], [8, 12]], t, 3.4);
+      weather(c, 14, -11, 3.6, t); weather(c, -20, 11, 3.4, t);
+      tierBits(c, t, tier, -17, -11, 5);
+      if (tier === 3) shard(c, 5, -16, 6.5, t);
+      break;
+    case 'swarm':
+      for (const [x, y, s] of [[15, 0, 1], [-13, -15, 0.82], [-13, 15, 0.82]]) {
+        band2(c, x + 6 * s, y - 3.4 * s, x + 6 * s, y + 3.4 * s, t);
+        rivet(c, x - 4 * s, y, t, 1.5);
+        weather(c, x - 8 * s, y - 5 * s, 2.8, t);
+      }
+      tierBits(c, t, tier, 15, -9, 4.6);
+      if (tier === 3) shard(c, -13, 0, 6, t, -1, 0);
+      break;
+    case 'heavy':
+      collar(c, -4, 0, 16.5, t, tier);
+      plate(c, 21, -8, 10, 16, t); plate(c, -26, -15, 11, 8, t); plate(c, -26, 7, 11, 8, t);
+      rivetRow(c, -24, -13, 16, -13, 6, t); rivetRow(c, -24, 13, 16, 13, 6, t);
+      pipe(c, [[-25, -9], [-25, 9]], t);
+      weather(c, -20, -20, 4.4, t); weather(c, 18, 20, 4, t);
+      tierBits(c, t, tier, 24, -17, 5.5); tierBits(c, t, tier, 24, 17, 5.5);
+      break;
+    case 'artillery':
+      collar(c, -4, 0, 14.5, t, tier);
+      band2(c, 16, -9.5, 19, -1, t); band2(c, 27, -13.5, 30, -5, t);
+      plate(c, -24, 13, 12, 8, t); plate(c, -24, -21, 12, 8, t);
+      pipe(c, [[-20, 16], [-8, 6]], t, 3.6); pipe(c, [[-20, -16], [-8, -6]], t, 3.6);
+      weather(c, -18, 20, 3.8, t); weather(c, 6, 14, 3.4, t);
+      tierBits(c, t, tier, -4, 17, 5.5);
+      break;
+    case 'builder':
+      plate(c, -22, -16, 13, 9, t); plate(c, -22, 7, 13, 9, t);
+      rivetRow(c, -20, -3, 14, -3, 6, t);
+      pipe(c, [[-18, 12], [4, 12], [14, 4]], t, 3.6);
+      band2(c, 17, -19, 22, -12, t); /* crane-arm brass joint band */
+      weather(c, -16, -12, 3.8, t); weather(c, 10, 13, 3.4, t);
+      tierBits(c, t, tier, 6, -10, 5.5);
+      if (tier === 3) shard(c, 34, -16, 6, t, 0.7, -0.7);
+      break;
+    case 'airscout':
+      collar(c, 0, 0, 10.5, t, tier);
+      rivetRow(c, 20, 0, -20, 0, 5, t);
+      pipe(c, [[0, -18], [0, -11]], t, 3.2); pipe(c, [[0, 11], [0, 18]], t, 3.2);
+      weather(c, -12, -10, 3.4, t); weather(c, -12, 10, 3.4, t);
+      tierBits(c, t, tier, -17, 0, 4.6);
+      if (tier === 3) { shard(c, 0, -20, 6, t); shard(c, 0, 20, 6, t, 0, 1); }
+      break;
+    case 'missile':
+      band2(c, -14, -13, -14, 13, t); band2(c, 8, -13, 8, 13, t);
+      plate(c, -26, -13, 11, 8, t); plate(c, 12, 5, 10, 8, t);
+      pipe(c, [[-22, 10], [0, 10], [18, 4]], t, 3.6);
+      weather(c, -20, -9, 3.8, t); weather(c, 16, -10, 3.4, t);
+      tierBits(c, t, tier, -21, 3, 5.5);
+      if (tier === 3) shard(c, 20, -12, 6, t, 0.7, -0.7);
+      break;
+    case 'siege':
+      collar(c, -6, 0, 18.5, t, tier);
+      plate(c, 24, -9, 10, 18, t); plate(c, -28, -17, 12, 9, t); plate(c, -28, 8, 12, 9, t);
+      rivetRow(c, -26, -15, 20, -15, 7, t); rivetRow(c, -26, 15, 20, 15, 7, t);
+      pipe(c, [[-27, -10], [-27, 10]], t);
+      weather(c, -22, -22, 4.6, t); weather(c, 20, 22, 4.2, t);
+      tierBits(c, t, tier, 27, -19, 5.5); tierBits(c, t, tier, 27, 19, 5.5);
+      break;
+    case 'extractor':
+      plate(c, -24, 8, 13, 12, t); plate(c, 11, 8, 13, 12, t);
+      band2(c, -13, 6, 13, 6, t); band2(c, -8, -10, 8, -10, t);
+      pipe(c, [[14, 22], [10, 2], [4, -16]], t, 3.6);
+      rivetRow(c, -26, 26, 26, 26, 7, t);
+      weather(c, -17, 16, 4, t); weather(c, 8, -20, 3.4, t);
+      tierBits(c, t, tier, -13, 14, 5.5);
+      if (tier === 3) shard(c, 0, -27, 7, t);
+      break;
+    case 'extractor2':
+      plate(c, -29, 6, 14, 14, t); plate(c, 15, 6, 14, 14, t);
+      band2(c, -17, -6, 17, -6, t); band2(c, -12, -24, 12, -24, t);
+      pipe(c, [[-24, 22], [-18, 0], [-10, -20]], t, 3.6);
+      pipe(c, [[24, 22], [18, 0], [10, -20]], t, 3.6);
+      rivetRow(c, -31, 26, 31, 26, 8, t);
+      weather(c, -22, 14, 4.2, t); weather(c, 20, -16, 3.6, t);
+      tierBits(c, t, tier, 0, -14, 5.5);
+      if (tier === 3) { shard(c, -10, -29, 6.5, t); shard(c, 10, -29, 6.5, t); }
+      break;
+    case 'generator':
+      rivetRow(c, -20, 24, 20, 24, 6, t);
+      weather(c, -22, 14, 4, t); weather(c, 22, -14, 3.6, t);
+      tierBits(c, t, tier, -19, -19, 5.5); tierBits(c, t, tier, 19, 19, 5.5);
+      break;
+    case 'energyStorage':
+      plate(c, -19, -28, 10, 13, t); plate(c, 9, -28, 10, 13, t);
+      plate(c, -19, 15, 10, 13, t); plate(c, 9, 15, 10, 13, t);
+      pipe(c, [[-15, -24], [-15, 24]], t, 3.6); pipe(c, [[15, -24], [15, 24]], t, 3.6);
+      shard(c, -15, 8, 5.5, t); shard(c, 15, 8, 5.5, t);
+      weather(c, -13, 24, 3.6, t); weather(c, 12, -22, 3.4, t);
+      tierBits(c, t, tier, 0, 23, 5.5);
+      if (tier === 3) shard(c, 0, -32, 6, t);
+      break;
+    case 'massStorage':
+      rivetRow(c, -24, -7, 24, -7, 7, t);
+      pipe(c, [[-25, -4], [-25, 24]], t, 3.6); pipe(c, [[25, -4], [25, 24]], t, 3.6);
+      plate(c, -27, 12, 11, 13, t); plate(c, 16, 12, 11, 13, t);
+      L(c, -18, -16, 0, -27, metal(t), 2.4); L(c, 18, -16, 0, -27, metal(t), 2.4); /* roof ribs */
+      weather(c, -16, -13, 4, t); weather(c, 18, 20, 3.6, t);
+      tierBits(c, t, tier, 0, -17, 5.5);
+      break;
+    case 'factory':
+      plate(c, -37, -22, 15, 9, t); plate(c, 22, -22, 15, 9, t);
+      plate(c, -37, 8, 13, 15, t); plate(c, 24, 8, 13, 15, t);
+      rivetRow(c, -34, -16, 34, -16, 9, t);
+      pipe(c, [[-30, 20], [-30, -8], [-20, -14]], t, 3.8);
+      pipe(c, [[30, 20], [29, -12], [29, -30]], t, 3.8); /* feed pipe to stack */
+      band2(c, -17, -7, 17, -7, t);
+      weather(c, -30, -18, 4.2, t); weather(c, 32, 20, 3.8, t);
+      tierBits(c, t, tier, -24, -2, 6); tierBits(c, t, tier, 24, -2, 6);
+      if (tier === 3) { shard(c, -34, -25, 6.5, t); shard(c, 12, -25, 6.5, t); }
+      break;
+    case 'radar':
+      plate(c, -20, 17, 13, 9, t); plate(c, 7, 17, 13, 9, t);
+      pipe(c, [[-6, 26], [-2, 6], [2, -6]], t, 3.6);
+      rivetRow(c, -19, 29.5, 19, 29.5, 6, t);
+      for (let i = 0; i < 5; i++) { /* brass dish-rim rivets */
+        const a = -0.25 + i * 0.58;
+        rivet(c, 7 + Math.cos(a) * 24, -14 + Math.sin(a) * 24, t, 1.6);
+      }
+      weather(c, -13, 21, 3.8, t); weather(c, 14, 21, 3.4, t);
+      tierBits(c, t, tier, 0, 18, 5.5);
+      if (tier === 3) shard(c, 21, -30, 6.5, t, 0.6, -0.8);
+      break;
+    case 'repair':
+      plate(c, -29, -19, 12, 9, t); plate(c, 17, -19, 12, 9, t);
+      plate(c, -29, 14, 11, 11, t); plate(c, 18, 14, 11, 11, t);
+      pipe(c, [[-24, -8], [-24, 12]], t, 3.6); pipe(c, [[24, -8], [24, 12]], t, 3.6);
+      rivetRow(c, -26, -16, 26, -16, 7, t);
+      weather(c, -22, 20, 3.8, t); weather(c, 22, -14, 3.4, t);
+      tierBits(c, t, tier, -23, 2, 5.5); tierBits(c, t, tier, 23, 2, 5.5);
+      break;
+    case 'turret':
+      collar(c, 0, -14, 12, t, tier);
+      plate(c, -22, 10, 12, 15, t); plate(c, 10, 10, 12, 15, t);
+      pipe(c, [[-14, 24], [-11, 2]], t, 3.6); pipe(c, [[14, 24], [11, 2]], t, 3.6);
+      rivetRow(c, -24, 29.5, 24, 29.5, 7, t);
+      weather(c, -16, 17, 4, t); weather(c, 16, 4, 3.4, t);
+      if (g) { fin(c, -19, -2, -1, -0.4, 9, t); fin(c, 19, -2, 1, -0.4, 9, t); }
+      tierBits(c, t, tier, 0, 13, 5.5);
+      break;
+    case 'pdd':
+      collar(c, 0, -6, 11, t, tier);
+      plate(c, -20, 12, 11, 13, t); plate(c, 9, 12, 11, 13, t);
+      pipe(c, [[-13, 24], [-10, 4]], t, 3.6); pipe(c, [[13, 24], [10, 4]], t, 3.6);
+      rivetRow(c, -22, 29.5, 22, 29.5, 6, t);
+      weather(c, -14, 18, 3.8, t); weather(c, 14, 6, 3.4, t);
+      if (g) { fin(c, -17, 0, -1, -0.4, 8, t); fin(c, 17, 0, 1, -0.4, 8, t); }
+      tierBits(c, t, tier, 0, 16, 5.5);
+      break;
+  }
+}
+/* Metal strap/band across a barrel, tube bank or hull seam. */
+function band2(c: Ctx, x1: number, y1: number, x2: number, y2: number, t: TeamArt): void {
+  L(c, x1, y1, x2, y2, metal(t), 3.6);
+  L(c, x1, y1, x2, y2, metalHi(t), 1.5);
+  rivet(c, x1, y1, t, 1.5); rivet(c, x2, y2, t, 1.5);
+}
+/* Warden overlay: stone pauldron plates, brass/copper rivets + gear clasp,
+   crystal chest gem, moss (Vale) / ember cracks (Gloam), gear detail. */
+function detailWarden(c: Ctx, t: TeamArt, look: string, tier: Tier): void {
+  plate(c, -55, -20, 30, 13, t); plate(c, 25, -20, 30, 13, t);
+  rivetRow(c, -48, -13, -32, -13, 3, t); rivetRow(c, 32, -13, 48, -13, 3, t);
+  pipe(c, [[-30, 8], [0, 24], [30, 8]], t, 4); /* chest chain-pipe */
+  shard(c, 0, 40, 13, t); /* faceted crystal/ember chest core */
+  gear(c, 0, 54, tier >= 2 ? 8 : 6, t); /* belt gear clasp */
+  weather(c, -34, 52, 6, t); weather(c, 34, 52, 6, t);
+  weather(c, -14, -30, 4.5, t);
+  if (tier >= 2) { gear(c, -40, -14, 8, t); gear(c, 40, -14, 8, t); }
+  if (tier === 3) { shard(c, -40, -30, 9, t, -0.4, -0.9); shard(c, 40, -30, 9, t, 0.4, -0.9); }
+  if (look === 'knight') { /* shield stone face + gear boss */
+    plate(c, -56, 18, 20, 30, t); gear(c, -46, 36, 7, t);
+  } else { /* staff brass bands + orbiting crystal shards */
+    const sx = look === 'seer' ? 45 : -47, sy = look === 'seer' ? -62 : -50;
+    band2(c, sx - 4, sy + 26, sx + 5, sy + 22, t);
+    band2(c, sx - 2, sy + 52, sx + 7, sy + 48, t);
+    shard(c, sx - 9, sy - 4, 6.5, t, -0.7, -0.7);
+    shard(c, sx + 9, sy - 4, 6.5, t, 0.7, -0.7);
+    if (tier === 3) shard(c, sx, sy - 17, 9, t);
+  }
+}
+/* Portrait frame: gear-tooth halo ring, rivets, cardinal crystal shards. */
+function detailPortrait(c: Ctx, t: TeamArt, tier: Tier): void {
+  for (let i = 0; i < 24; i++) {
+    const a = i * Math.PI / 12;
+    L(c, Math.cos(a) * 102, -6 + Math.sin(a) * 102, Math.cos(a) * 110, -6 + Math.sin(a) * 110,
+      metal(t), 3.4);
+    if (i % 3 === 0) rivet(c, Math.cos(a) * 96, -6 + Math.sin(a) * 96, t, 2);
+  }
+  shard(c, 0, -106, 9, t); shard(c, 0, 96, 9, t, 0, 1);
+  shard(c, -102, -6, 9, t, -1, 0); shard(c, 102, -6, 9, t, 1, 0);
+  weather(c, -78, 82, 8, t); weather(c, 78, 82, 8, t);
+  if (tier >= 2) { gear(c, -88, -72, 11, t); gear(c, 88, -72, 11, t); }
+  if (tier === 3) { gear(c, -88, 66, 11, t); gear(c, 88, 66, 11, t); }
+}
+/* Generator ring: stone segment plates, gear teeth, crystal/ember ring. */
+function detailGenerator(c: Ctx, t: TeamArt, boosted: boolean): void {
+  for (let i = 0; i < 12; i++) {
+    const a = i * Math.PI / 6 + 0.26;
+    L(c, Math.cos(a) * 24.5, Math.sin(a) * 24.5, Math.cos(a) * 28.5, Math.sin(a) * 28.5, metal(t), 3.6);
+    rivet(c, Math.cos(a + 0.26) * 23.5, Math.sin(a + 0.26) * 23.5, t, 1.6);
+  }
+  for (let i = 0; i < 6; i++) {
+    const a = i * Math.PI / 3 + Math.PI / 6;
+    shard(c, Math.cos(a) * 25, Math.sin(a) * 25, boosted ? 8 : 6, t, Math.cos(a), Math.sin(a));
+  }
+  weather(c, -18, 18, 4.4, t); weather(c, 18, -18, 4, t);
+  if (boosted) gear(c, 0, 0, 15, t, 12);
+}
+/* teamShape enrichment: riveted brass arc + moss (Vale) / ember-cracked
+   copper spike ring (Gloam); stone roof ribs on buildings. Behind model. */
+function detailTeamShape(c: Ctx, t: TeamArt, s: number, building: boolean): void {
+  if (!gloam(t)) {
+    for (let i = 0; i < 7; i++) {
+      const a = 0.3 + i * (Math.PI - 0.6) / 6;
+      rivet(c, Math.cos(a) * s * 0.98, s * 0.6 + Math.sin(a) * s * 0.34, t, 1.7);
+    }
+    moss(c, -s * 0.88, s * 0.72, 4.4); moss(c, s * 0.88, s * 0.72, 4.4);
+    if (building) {
+      rivetRow(c, -s * 0.7, -s * 0.72, 0, -s * 1.06, 4, t);
+      rivetRow(c, 0, -s * 1.06, s * 0.7, -s * 0.72, 4, t);
+      moss(c, -s * 0.45, -s * 0.78, 4.2);
+    }
+  } else {
+    for (let i = 0; i < 7; i++) {
+      const a = 0.25 + i * (Math.PI - 0.5) / 6;
+      dot(c, Math.cos(a) * s * 0.92, s * 0.6 + Math.sin(a) * s * 0.3, 2, VALE.emberOrange);
+      rivet(c, Math.cos(a) * s * 1.02, s * 0.6 + Math.sin(a) * s * 0.4, t, 1.5);
+    }
+    crack(c, -s * 0.7, s * 0.78, 5, t); crack(c, s * 0.7, s * 0.78, 5, t);
+    if (building) {
+      rivetRow(c, -s * 0.8, -s * 0.6, s * 0.8, -s * 0.6, 6, t);
+      crack(c, 0, -s * 0.82, 5.5, t);
+    }
+  }
+}
+/* tierOverlay enrichment: riveted stone/metal trim plates, plate gears,
+   crystal/ember crown facets (T3). Drawn behind the model. */
+function detailTierOverlay(c: Ctx, t: TeamArt, tier: Tier, s: number): void {
+  rivetRow(c, -s * 0.62, -s * 0.85, s * 0.55, -s * 0.85, 5, t);
+  rivetRow(c, -s * 0.62, s * 0.85, s * 0.55, s * 0.85, 5, t);
+  gear(c, -s * 0.82, -s * 0.85, 5.5, t); gear(c, -s * 0.82, s * 0.85, 5.5, t);
+  weather(c, s * 0.78, -s * 0.6, 4, t); weather(c, s * 0.78, s * 0.6, 4, t);
+  if (tier === 3) {
+    shard(c, -s * 0.45, -s * 0.96, 5.5, t); shard(c, s * 0.45, -s * 0.96, 5.5, t);
+    shard(c, 0, -s * 0.95, 6, t); /* tip stays inside the 1.18x crown envelope */
+    for (let i = 0; i < 12; i++) { /* gear teeth on the glow ring */
+      const a = i * Math.PI / 6;
+      L(c, Math.cos(a) * s * 0.88, Math.sin(a) * s * 0.88,
+           Math.cos(a) * s * 0.96, Math.sin(a) * s * 0.96, metal(t), 2.6);
+    }
+  }
 }
 
 /* ============================================================================
@@ -201,6 +623,7 @@ export function warden(c: Ctx, look: WardenLook | 'portrait', team: Team | TeamA
     C(c, -46, -53, 2.2, VALE.textCream, t.bright);
     L(c, -55, -38, -31, -38, t.trim ?? GLOW, 3); /* orb cradle */
   }
+  detailWarden(c, t, look, tier); /* Atlantis-tech plates/gears/crystal */
 }
 
 /* Larger, more detailed bust for briefing/HUD use: backdrop halo ring,
@@ -232,6 +655,7 @@ export function wardenPortrait(c: Ctx, look: WardenLook | 'portrait', team: Team
   C(c, 0, 32, 3, (t.body ?? BASE), null);
   L(c, -44, 96, 44, 96, t.trim ?? GLOW, 4); /* cloak hem rule */
   for (const dx of [-32, -16, 0, 16, 32]) C(c, dx, 96, 2.8, (t.core ?? GLOW), t.bright);
+  detailPortrait(c, t, tier); /* gear-tooth halo + crystal frame */
 }
 
 /* ============================================================================
@@ -520,6 +944,7 @@ function generatorDraw(c: Ctx, t: TeamArt, boosted: boolean): void {
   C(c, 0, 0, 20, t.dark);
   c.beginPath(); c.arc(0, 0, 20, 0, 7); c.strokeStyle = t.main; c.lineWidth = 2.5; c.stroke();
   if (boosted) C(c, 0, 0, 13, t.main, t.bright);
+  detailGenerator(c, t, boosted); /* stone ring, gear teeth, crystal ring */
   P(c, [[4, -16], [-8, 3], [-1, 3], [-4, 16], [9, -4], [2, -4]], (t.core ?? GLOW)); /* bolt */
   if (boosted) P(c, [[4, -16], [2, -4], [9, -4]], t.bright);
 }
@@ -701,6 +1126,7 @@ export function teamShape(c: Ctx, team: Team | TeamArt, halfExtent: number, buil
     }
     C(c, -s * 0.9, -s * 0.62, 2.6, core, core);
   }
+  detailTeamShape(c, t, s, building);
 }
 
 /* ============================================================================
@@ -738,6 +1164,7 @@ export function tierOverlay(c: Ctx, team: Team | TeamArt, tier: Tier, halfExtent
   C(c, s * 0.55, -s * 0.85, 3, core, core);
   C(c, s * 0.55, s * 0.85, 3, core, core);
   if (tier === 3) C(c, 0, 0, 4, core, core);
+  detailTierOverlay(c, t, tier, s);
 }
 
 /* Split turret/gun marker: team shape pip at every tier (Vale smooth gold
@@ -746,14 +1173,33 @@ export function tierOverlay(c: Ctx, team: Team | TeamArt, tier: Tier, halfExtent
 export function turretTierPips(c: Ctx, team: Team | TeamArt, tier: Tier): void {
   const t = teamOf(team);
   const trim = t.trim ?? GLOW, core = t.core ?? GLOW, fx = t.fx ?? t.main;
+  /* Atlantis-tech turret detail (all tiers): riveted housing ring, rear
+     pipe, moss/crack weathering; T2 gear collar, T3 crystal/ember shards.
+     Stays inside PART_REACH (rear -19, sides +-17) so barrels never clip. */
+  c.beginPath(); c.arc(0, 0, 13.5, 0, 7);
+  c.strokeStyle = metal(t); c.lineWidth = 2.4; c.stroke();
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4 + 0.39;
+    rivet(c, Math.cos(a) * 13.5, Math.sin(a) * 13.5, t, 1.5);
+  }
+  pipe(c, [[-12, 8], [-6, 13], [4, 13]], t, 3.4);
+  weather(c, -10, -10, 3.4, t);
   if (t.id === 1) P(c, [[-11, -4], [-18, 0], [-11, 4]], fx);
   else { c.beginPath(); c.arc(-12, 0, 5, 0.6, Math.PI * 2 - 0.6);
          c.strokeStyle = trim; c.lineWidth = 2.6; c.lineCap = 'round'; c.stroke();
          C(c, -12, 0, 2, core, core); }
-  if (!tier || tier < 2) return;
+  if (!tier || tier < 2) { rivet(c, -8, -11, t, 2); rivet(c, -8, 11, t, 2); return; }
+  gear(c, 0, 0, 16.5, t, 10); /* T2+ gear collar around the housing */
   const col = tier === 3 ? core : trim;
   C(c, -8, -11, 2.8, col, core); C(c, -8, 11, 2.8, col, core);
-  if (tier === 3) P(c, [[-13, -5], [-19, 0], [-13, 5]], trim);
+  shard(c, 6, -14, 5.5, t); shard(c, 6, 14, 5.5, t, 0, 1);
+  if (tier === 3) {
+    P(c, [[-13, -5], [-19, 0], [-13, 5]], trim);
+    shard(c, -14, -9, 6, t, -0.7, -0.7); shard(c, -14, 9, 6, t, -0.7, 0.7);
+    c.save(); c.shadowColor = core; c.shadowBlur = 9;
+    c.beginPath(); c.arc(0, 0, 18, 0, 7);
+    c.strokeStyle = core; c.lineWidth = 1.9; c.stroke(); c.restore();
+  }
 }
 
 
@@ -790,12 +1236,25 @@ export function drawModel(c: Ctx, kind: ModelKind | 'generatorBoosted', team: Te
     teamShape(c, t, MODEL_HALF.generator + 8, true);
     tierOverlay(c, t, tier, MODEL_HALF.generator + 8);
     generatorBoosted(c, t);
+    detailModel(c, 'generator', t, tier);
   } else if ((UNITS as Partial<Record<ModelKind, ModelPartDraw>>)[kind]) {
     tierOverlay(c, t, tier, MODEL_HALF[kind as ModelKind]);
     (UNITS as Partial<Record<ModelKind, ModelPartDraw>>)[kind]?.(c, t);
+    detailModel(c, kind as ModelKind, t, tier);
+    const p = UNIT_TURRET_PIVOT[kind as UnitKind];
+    if (p && UNIT_TURRET[kind as UnitKind]) {
+      c.save(); c.translate(p.x, p.y); c.rotate(p.angle);
+      turretTierPips(c, t, tier); c.restore();
+    }
   } else if ((BLD as Partial<Record<ModelKind, ModelPartDraw>>)[kind]) {
     tierOverlay(c, t, tier, MODEL_HALF[kind as ModelKind]);
     (BLD as Partial<Record<ModelKind, ModelPartDraw>>)[kind]?.(c, t);
+    detailModel(c, kind as ModelKind, t, tier);
+    const p = BLD_GUN_PIVOT[kind as BuildingKind];
+    if (p && BLD_GUN[kind as BuildingKind]) {
+      c.save(); c.translate(p.x, p.y); c.rotate(p.angle);
+      turretTierPips(c, t, tier); c.restore();
+    }
   } else {
     throw new Error('drawModel: unknown kind "' + kind + '"');
   }
@@ -927,6 +1386,7 @@ export function registerModelTextures<T>(
           teamShape(ctx, t, MODEL_HALF[kind], false);
           tierOverlay(ctx, t, tier, MODEL_HALF[kind]);
           UNIT_HULL[kind](ctx, t);
+          detailModel(ctx, kind, t, tier);
           if (tier === 3) C(ctx, 0, 0, 3.4, (t.core ?? GLOW), t.bright);
         });
         const turret = UNIT_TURRET[kind];
@@ -944,6 +1404,7 @@ export function registerModelTextures<T>(
           teamShape(ctx, t, MODEL_HALF[kind], true);
           tierOverlay(ctx, t, tier, MODEL_HALF[kind]);
           BLD_BASE[kind](ctx, t);
+          detailModel(ctx, kind, t, tier);
           if (tier === 3) C(ctx, 0, 0, 3.4, (t.core ?? GLOW), t.bright);
         });
         const gun = BLD_GUN[kind];
@@ -960,6 +1421,7 @@ export function registerModelTextures<T>(
         teamShape(ctx, t, MODEL_HALF.generator + 8, true);
         tierOverlay(ctx, t, tier, MODEL_HALF.generator + 8);
         generatorBoosted(ctx, t);
+        detailModel(ctx, 'generator', t, tier);
         if (tier === 3) C(ctx, 0, 0, 3.4, (t.core ?? GLOW), t.bright);
       });
     }

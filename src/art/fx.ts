@@ -22,6 +22,11 @@
    OVERLAY (selection rings, health bars, blueprints, order lines) lives in
    src/art/overlay.ts. The Canvas 2D preview kit lives in src/art/fx-kit.ts.
    Grid: world units = pixels at zoom 1. Map is 3200 x 2200.
+   Look: high-res 64-bit retro medieval Atlantis-tech steampunk. Vale = brass /
+   teal crystal / gold ley; Gloam = copper / rust / ember spikes. Violet is
+   reserved for drain elites only (via eliteColor) — never general FX.
+   Spawn builders, lifetimes, caps and rand call order are untouched; only
+   draw code below the builders changes. Per-frame cheap: no canvas/gradient.
    ============================================================================ */
 import type { Graphics } from 'pixi.js';
 import {
@@ -34,6 +39,24 @@ import {
 } from './palette';
 
 const TAU = Math.PI * 2;
+
+/* Vale FX records carry gold, Gloam carry ember (TEAM_FX) — branch on that so
+   record shapes/lifetimes stay identical. */
+function isValeFx(color: number): boolean { return color === WORLD.gold; }
+function accentOf(color: number): number { return isValeFx(color) ? WORLD.crystal : WORLD.copper; }
+function trimOf(color: number): number { return isValeFx(color) ? WORLD.brassBright : WORLD.emberOrange; }
+/** Small rotated-square spark/rivet — the Atlantis-tech diamond motif. */
+function diamond(g: Graphics, x: number, y: number, d: number, color: number, alpha: number): void {
+  g.poly([x, y - d, x + d, y, x, y + d, x - d, y]).fill({ color, alpha });
+}
+/** Short radial ticks on a ring (gear teeth / thorn spikes / rune marks). */
+function ringTicks(g: Graphics, x: number, y: number, r0: number, r1: number, n: number, phase: number, color: number, width: number, alpha: number): void {
+  for (let i = 0; i < n; i++) {
+    const a = phase + (i / n) * TAU;
+    g.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0).lineTo(x + Math.cos(a) * r1, y + Math.sin(a) * r1);
+  }
+  g.stroke({ width, color, alpha, cap: 'round' });
+}
 
 /** Oldest scorch marks are dropped (decals layer cleared) above this count. */
 export const MAX_SCORCH_MARKS = 90;
@@ -343,14 +366,28 @@ export function drawDashedLine(
 
 /** Rally flag: pole + pennant + base ring. */
 export function drawFlagMarker(g: Graphics, x: number, y: number, color: number, alpha: number): void {
-  g.moveTo(x, y).lineTo(x, y - 18).stroke({ width: 2.2, color, alpha, cap: 'round' });
-  g.poly([x, y - 18, x + 13, y - 13, x, y - 8]).fill({ color, alpha });
+  // Brass pole, swallowtail pennant, finial diamond — medieval standard.
+  g.moveTo(x, y).lineTo(x, y - 18).stroke({ width: 3.4, color: WORLD.iron, alpha: alpha * 0.75, cap: 'round' });
+  g.moveTo(x, y).lineTo(x, y - 18).stroke({ width: 2, color: WORLD.brass, alpha, cap: 'round' });
+  g.poly([x, y - 18, x + 13, y - 14.5, x + 9.5, y - 13, x + 13, y - 11.5, x, y - 8]).fill({ color, alpha });
+  g.poly([x, y - 18, x + 13, y - 14.5, x + 9.5, y - 13, x + 13, y - 11.5, x, y - 8]).stroke({ width: 1.2, color: WORLD.iron, alpha: alpha * 0.8, join: 'round' });
+  diamond(g, x, y - 19.5, 2.4, trimOf(color), alpha);
   g.circle(x, y, 3.4).stroke({ width: 2, color, alpha });
+  diamond(g, x, y, 1.6, WORLD.parchment, alpha);
 }
 
 /** Ground scorch ellipse (decals layer). */
 export function drawScorch(g: Graphics, x: number, y: number, rx: number, ry: number, alpha: number): void {
-  g.ellipse(x, y, rx, ry).fill({ color: WORLD.scorch, alpha });
+  // Layered burn: rust halo, char core, deterministic crack spokes (no rand).
+  g.ellipse(x, y, rx, ry).fill({ color: WORLD.copper, alpha: alpha * 0.35 });
+  g.ellipse(x, y, rx * 0.82, ry * 0.82).fill({ color: WORLD.scorch, alpha });
+  g.ellipse(x, y, rx * 0.45, ry * 0.45).fill({ color: WORLD.iron, alpha: alpha * 0.7 });
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.256 + rx * 0.01;
+    g.moveTo(x + Math.cos(a) * rx * 0.3, y + Math.sin(a) * ry * 0.3)
+      .lineTo(x + Math.cos(a + 0.18) * rx * 0.78, y + Math.sin(a + 0.18) * ry * 0.78);
+  }
+  g.stroke({ width: 1.6, color: WORLD.emberOrange, alpha: alpha * 0.45, cap: 'round' });
 }
 
 /* ============================================================================
@@ -362,11 +399,15 @@ function drawMarker(g: Graphics, f: Extract<Fx, { kind: 'marker' }>): void {
   const k = 1 - p;
   if (f.mode === 'move') {
     const d = 15 * (0.55 + 0.45 * k);
-    g.poly([f.x, f.y - d, f.x + d, f.y, f.x, f.y + d, f.x - d, f.y]).stroke({ width: 2.3, color: f.color, alpha: k * 0.95 });
-    g.circle(f.x, f.y, 2.8).fill({ color: f.color, alpha: k });
+    g.poly([f.x, f.y - d, f.x + d, f.y, f.x, f.y + d, f.x - d, f.y]).stroke({ width: 4.4, color: WORLD.iron, alpha: k * 0.65, join: 'round' });
+    g.poly([f.x, f.y - d, f.x + d, f.y, f.x, f.y + d, f.x - d, f.y]).stroke({ width: 2.3, color: f.color, alpha: k * 0.95, join: 'round' });
+    diamond(g, f.x, f.y, 3.2, accentOf(f.color), k);
+    diamond(g, f.x, f.y, 1.5, WORLD.parchment, k);
   } else if (f.mode === 'attack') {
     const r = 18 * (0.72 + 0.28 * (1 - p));
-    g.circle(f.x, f.y, r).stroke({ width: 2.4, color: f.color, alpha: k * 0.95 });
+    g.circle(f.x, f.y, r).stroke({ width: 4.6, color: WORLD.iron, alpha: k * 0.6 });
+    g.circle(f.x, f.y, r).stroke({ width: 2.4, color: WORLD.brassBright, alpha: k * 0.95 });
+    ringTicks(g, f.x, f.y, r - 3, r + 3, 4, Math.PI / 4, WORLD.copper, 2, k * 0.9);
     g.moveTo(f.x - r - 7, f.y).lineTo(f.x - r + 3, f.y).moveTo(f.x + r - 3, f.y).lineTo(f.x + r + 7, f.y);
     g.moveTo(f.x, f.y - r - 7).lineTo(f.x, f.y - r + 3).moveTo(f.x, f.y + r - 3).lineTo(f.x, f.y + r + 7);
     g.stroke({ width: 2.3, color: f.color, alpha: k * 0.95, cap: 'round' });
@@ -382,8 +423,9 @@ export function drawFxItem(g: Graphics, f: Fx, time: number): void {
   if (f.kind === 'muzzle') {
     const k = 1 - clamp(f.t / f.life, 0, 1);
     const r = f.heavy ? 15 : 9;
-    g.circle(f.x, f.y, r * (0.55 + 0.45 * k)).fill({ color: f.color, alpha: k * 0.4 });
-    g.circle(f.x, f.y, r * 0.5 * k + 2.2).fill({ color: WORLD.muzzleHot, alpha: k * 0.95 });
+    g.circle(f.x, f.y, r * (0.55 + 0.45 * k)).fill({ color: accentOf(f.color), alpha: k * 0.38 });
+    g.circle(f.x, f.y, r * 0.62 * (0.55 + 0.45 * k)).fill({ color: f.color, alpha: k * 0.45 });
+    diamond(g, f.x, f.y, r * 0.42 * k + 2.2, WORLD.parchment, k * 0.95);
     for (let i = 0; i < 4; i++) {
       const a = i * 1.57 + 0.5 + ((f.x + f.y) % 1) * 2;
       g.moveTo(f.x + Math.cos(a) * r * 0.35, f.y + Math.sin(a) * r * 0.35).lineTo(
@@ -392,7 +434,14 @@ export function drawFxItem(g: Graphics, f: Fx, time: number): void {
       );
     }
     g.stroke({ width: f.heavy ? 3 : 2, color: f.bright, alpha: k * 0.9, cap: 'round' });
-    if (f.heavy) g.circle(f.x, f.y, r * 1.2).stroke({ width: 2, color: f.color, alpha: k * 0.6 });
+    for (let i = 0; i < 4; i++) { // spark diamonds at spike tips
+      const a = i * 1.57 + 0.5 + ((f.x + f.y) % 1) * 2;
+      diamond(g, f.x + Math.cos(a) * r * (0.85 + 0.4 * (1 - k)), f.y + Math.sin(a) * r * (0.85 + 0.4 * (1 - k)), f.heavy ? 2.6 : 1.9, trimOf(f.color), k * 0.9);
+    }
+    if (f.heavy) {
+      g.circle(f.x, f.y, r * 1.2).stroke({ width: 2, color: WORLD.brass, alpha: k * 0.65 });
+      ringTicks(g, f.x, f.y, r * 1.05, r * 1.35, 8, 0.4, accentOf(f.color), 2, k * 0.7);
+    }
   } else if (f.kind === 'ping') {
     const p = clamp(f.t / f.life, 0, 1);
     const end = 1 - p;
@@ -404,33 +453,38 @@ export function drawFxItem(g: Graphics, f: Fx, time: number): void {
     }
     const pulse = 0.55 + 0.45 * Math.sin(time * 11);
     const d = 11 + 2 * pulse;
+    g.poly([f.x, f.y - d - 3, f.x + d + 3, f.y, f.x, f.y + d + 3, f.x - d - 3, f.y]).fill({ color: WORLD.iron, alpha: 0.7 * end });
     g.poly([f.x, f.y - d, f.x + d, f.y, f.x, f.y + d, f.x - d, f.y]).fill({ color: f.color, alpha: 0.92 * (0.35 + 0.65 * end) });
-    g.poly([f.x, f.y - d, f.x + d, f.y, f.x, f.y + d, f.x - d, f.y]).stroke({ width: 1.8, color: WORLD.pingRim, alpha: 0.9 * end });
-    g.circle(f.x, f.y, 3.2).fill({ color: WORLD.white, alpha: 0.85 * end });
+    g.poly([f.x, f.y - d, f.x + d, f.y, f.x, f.y + d, f.x - d, f.y]).stroke({ width: 1.8, color: WORLD.parchment, alpha: 0.9 * end, join: 'round' });
+    diamond(g, f.x, f.y, 3.4, WORLD.parchment, 0.9 * end);
+    ringTicks(g, f.x, f.y, d + 5, d + 10, 4, 0, f.color, 2.4, 0.8 * end);
   } else if (f.kind === 'tracer') {
     const prog = clamp(f.t / f.life, 0, 1);
     const k = 1 - prog;
     const width = f.heavy ? 3.4 : 1.9;
-    g.moveTo(f.x1, f.y1).lineTo(f.x2, f.y2).stroke({ width: width + 3.4, color: f.color, alpha: k * 0.22, cap: 'round' });
-    g.moveTo(f.x1, f.y1).lineTo(f.x2, f.y2).stroke({ width, color: WORLD.hotCore, alpha: k * 0.92, cap: 'round' });
+    g.moveTo(f.x1, f.y1).lineTo(f.x2, f.y2).stroke({ width: width + 4.6, color: accentOf(f.color), alpha: k * 0.2, cap: 'round' });
+    g.moveTo(f.x1, f.y1).lineTo(f.x2, f.y2).stroke({ width: width + 1.8, color: f.color, alpha: k * 0.55, cap: 'round' });
+    g.moveTo(f.x1, f.y1).lineTo(f.x2, f.y2).stroke({ width, color: WORLD.parchment, alpha: k * 0.95, cap: 'round' });
     // Bright racing head segment (v2 art: races muzzle -> target in the first half)
     const head = clamp(prog * 2.2, 0, 1);
     const tail = Math.max(0, head - 0.28);
     g.moveTo(f.x1 + (f.x2 - f.x1) * tail, f.y1 + (f.y2 - f.y1) * tail)
       .lineTo(f.x1 + (f.x2 - f.x1) * head, f.y1 + (f.y2 - f.y1) * head)
       .stroke({ width: width + 1.6, color: WORLD.white, alpha: k, cap: 'round' });
-    g.circle(f.x1, f.y1, (f.heavy ? 5.4 : 3.4) * (0.4 + 0.6 * k)).fill({ color: WORLD.white, alpha: k * 0.78 });
-    g.circle(f.x2, f.y2, (f.heavy ? 4 : 2.6) * (0.4 + 0.6 * k)).fill({ color: WORLD.goldBright, alpha: k * 0.85 });
+    diamond(g, f.x1, f.y1, (f.heavy ? 5.4 : 3.4) * (0.4 + 0.6 * k), WORLD.parchment, k * 0.85);
+    diamond(g, f.x2, f.y2, (f.heavy ? 4.6 : 3) * (0.4 + 0.6 * k), trimOf(f.color), k * 0.9);
   } else if (f.kind === 'explosion') {
     const p = clamp(f.t / f.life, 0, 1);
     const ease = 1 - Math.pow(1 - p, 2);
     const radius = f.radius * (0.25 + 0.85 * ease);
-    // Hot flash
-    g.circle(f.x, f.y, f.radius * (0.45 + 0.35 * ease)).fill({ color: f.bright, alpha: (1 - p) * 0.36 });
-    g.circle(f.x, f.y, f.radius * (0.2 + 0.3 * ease)).fill({ color: WORLD.explosionHot, alpha: (1 - p) * 0.62 });
-    // Outer shock ring
-    g.circle(f.x, f.y, radius).stroke({ width: Math.max(1.2, (f.big ? 6 : 4) * (1 - p)), color: f.color, alpha: (1 - p) * 0.8 });
-    g.circle(f.x, f.y, radius * 0.62).stroke({ width: 2.2 * (1 - p) + 0.6, color: f.bright, alpha: (1 - p) * 0.6 });
+    // Hot flash: copper/rust smoke shoulder, team flash, parchment core
+    g.circle(f.x, f.y, f.radius * (0.6 + 0.4 * ease)).fill({ color: WORLD.copper, alpha: (1 - p) * 0.22 });
+    g.circle(f.x, f.y, f.radius * (0.45 + 0.35 * ease)).fill({ color: f.bright, alpha: (1 - p) * 0.38 });
+    diamond(g, f.x, f.y, f.radius * (0.2 + 0.28 * ease), WORLD.parchment, (1 - p) * 0.7);
+    // Shock rings: brass/crystal (Vale) or copper/ember (Gloam), gear ticks
+    g.circle(f.x, f.y, radius).stroke({ width: Math.max(1.2, (f.big ? 6 : 4) * (1 - p)), color: f.color, alpha: (1 - p) * 0.85 });
+    g.circle(f.x, f.y, radius * 0.62).stroke({ width: 2.2 * (1 - p) + 0.6, color: accentOf(f.color), alpha: (1 - p) * 0.65 });
+    ringTicks(g, f.x, f.y, radius * 0.92, radius * 1.08, f.big ? 12 : 8, f.radius, trimOf(f.color), 2.2, (1 - p) * 0.7);
     if (f.big) {
       g.circle(f.x, f.y, radius * 1.25).stroke({ width: 2.2, color: WORLD.blastRim, alpha: (1 - p) * 0.42 });
       // Radial debris rays
@@ -452,6 +506,8 @@ export function drawFxItem(g: Graphics, f: Fx, time: number): void {
     // Short vertical flash column at the start
     g.moveTo(f.x, f.y + 4).lineTo(f.x, f.y - f.radius * (1.2 + 1.6 * t)).stroke({ width: 5 * fade + 1, color: f.glow, alpha: fade * fade * 0.8, cap: 'round' });
     g.circle(f.x, f.y, f.radius * (0.5 + 0.5 * t)).stroke({ width: 2, color: f.glow, alpha: fade * 0.8 });
+    ringTicks(g, f.x, f.y, f.radius * (0.55 + 0.5 * t), f.radius * (0.72 + 0.55 * t), 8, t * 1.2, f.main, 2.4, fade * 0.85);
+    diamond(g, f.x, f.y - f.radius * 0.4, 4 * fade + 1.5, f.glow, fade);
   } else if (f.kind === 'eliteSpawn') {
     const t = clamp(f.t / f.life, 0, 1);
     const fade = 1 - t;
@@ -462,34 +518,47 @@ export function drawFxItem(g: Graphics, f: Fx, time: number): void {
     for (let i = -1; i <= 1; i++) {
       g.poly([f.x + i * 10 - 4, f.y - 46, f.x + i * 10, f.y - 60 - 6 * fade, f.x + i * 10 + 4, f.y - 46]).fill({ color: f.color, alpha: fade });
     }
+    ringTicks(g, f.x, f.y, rr * 0.82, rr * 0.98, 10, t * 2, f.color, 2.2, fade * 0.8);
+    diamond(g, f.x, f.y, 5 * fade + 2, f.color, fade);
+    diamond(g, f.x, f.y, 2.2, WORLD.parchment, fade);
   } else if (f.kind === 'healPulse') {
     const t = clamp(f.t / f.life, 0, 1);
     const fade = 1 - t;
-    g.circle(f.x, f.y, Math.max(4, f.radius * (0.35 + 0.65 * t))).stroke({ width: 3 * fade + 1, color: WORLD.confirm, alpha: fade * 0.7 });
-    g.circle(f.x, f.y, Math.max(3, f.radius * 0.55 * t)).fill({ color: WORLD.confirm, alpha: fade * 0.1 });
+    g.circle(f.x, f.y, Math.max(4, f.radius * (0.35 + 0.65 * t))).stroke({ width: 3 * fade + 1, color: WORLD.confirm, alpha: fade * 0.75 });
+    g.circle(f.x, f.y, Math.max(3, f.radius * 0.55 * t)).fill({ color: WORLD.crystal, alpha: fade * 0.12 });
+    const pr = 6 * fade + 3;
+    g.moveTo(f.x - pr, f.y).lineTo(f.x + pr, f.y).moveTo(f.x, f.y - pr).lineTo(f.x, f.y + pr);
+    g.stroke({ width: 3, color: WORLD.parchment, alpha: fade * 0.9, cap: 'round' });
   } else if (f.kind === 'blightBurst') {
     const t = clamp(f.t / f.life, 0, 1);
     const fade = 1 - t;
     g.circle(f.x, f.y, f.radius * (0.3 + 0.7 * t)).fill({ color: WORLD.sickly, alpha: fade * 0.16 });
     g.circle(f.x, f.y, f.radius * (0.3 + 0.7 * t)).stroke({ width: 3.4 * fade + 1, color: WORLD.sickly, alpha: fade * 0.85 });
+    ringTicks(g, f.x, f.y, f.radius * (0.3 + 0.7 * t), f.radius * (0.42 + 0.78 * t), 9, 0.3, WORLD.sickly, 2.4, fade * 0.8);
   } else if (f.kind === 'bossPulse') {
     const t = clamp(f.t / f.life, 0, 1);
     const fade = 1 - t;
     const base = f.big ? 90 : 54;
-    g.circle(f.x, f.y, base * (0.4 + 1.5 * t)).stroke({ width: (f.big ? 6 : 3.4) * fade + 1, color: f.color, alpha: fade * 0.8 });
-    if (f.big) g.circle(f.x, f.y, base * (0.25 + 1.0 * t)).stroke({ width: 2.6, color: WORLD.goldBright, alpha: fade * 0.6 });
+    g.circle(f.x, f.y, base * (0.4 + 1.5 * t)).stroke({ width: (f.big ? 6 : 3.4) * fade + 1, color: f.color, alpha: fade * 0.85 });
+    ringTicks(g, f.x, f.y, base * (0.4 + 1.5 * t), base * (0.5 + 1.62 * t), f.big ? 14 : 10, t * 1.5, WORLD.copper, 2.6, fade * 0.75);
+    if (f.big) g.circle(f.x, f.y, base * (0.25 + 1.0 * t)).stroke({ width: 2.6, color: WORLD.brassBright, alpha: fade * 0.65 });
+    diamond(g, f.x, f.y, (f.big ? 9 : 6) * fade + 2, f.color, fade * 0.9);
   }
 }
 
 /** Puff cloud: radius = p.size, alpha fades with life. Call after moving p. */
 export function drawPuff(g: Graphics, p: Puff): void {
-  g.circle(p.x, p.y, p.size).fill({ color: p.color, alpha: (p.life / p.maxLife) * p.alpha });
+  const a = (p.life / p.maxLife) * p.alpha;
+  g.circle(p.x, p.y, p.size).fill({ color: WORLD.slate, alpha: a * 0.75 });
+  g.circle(p.x - p.size * 0.22, p.y - p.size * 0.28, p.size * 0.62).fill({ color: p.color, alpha: a });
+  g.circle(p.x + p.size * 0.18, p.y - p.size * 0.42, p.size * 0.3).fill({ color: WORLD.parchment, alpha: a * 0.35 });
 }
 
 /** Spark particle: shrinks and brightens as it ages. Call after moving p. */
 export function drawParticle(g: Graphics, p: Particle): void {
   const k = p.life / p.maxLife;
-  g.circle(p.x, p.y, p.size * (0.45 + 0.55 * k)).fill({ color: p.color, alpha: Math.min(1, k * 1.4) });
+  diamond(g, p.x, p.y, p.size * (0.55 + 0.65 * k), p.color, Math.min(1, k * 1.4));
+  diamond(g, p.x, p.y, p.size * 0.32 * k + 0.4, WORLD.parchment, Math.min(1, k * 1.2));
 }
 
 /* ============================================================================
@@ -519,6 +588,10 @@ export function drawRocket(g: Graphics, p: RocketView): void {
   const { ux, uy } = rocketAim(p);
   const teamColor = TEAM_FX[p.team];
   const bright = TEAM_BRIGHT[p.team];
+  const vale = p.team === 0;
+  const hull = vale ? WORLD.brass : WORLD.copper;
+  const fin = vale ? WORLD.brassBright : WORLD.rocketFin;
+  const flame = vale ? WORLD.crystal : WORLD.emberOrange;
   const s = bigRocket ? 1.35 : 1;
   const px = -uy;
   const py = ux;
@@ -527,21 +600,27 @@ export function drawRocket(g: Graphics, p: RocketView): void {
   // Exhaust: ember cone + hot inner core
   const tailX = p.x - ux * 20 * s;
   const tailY = p.y - uy * 20 * s;
-  g.moveTo(tailX, tailY).lineTo(p.x - ux * 4 * s, p.y - uy * 4 * s).stroke({ width: (bigRocket ? 7 : 5) * 1, color: WORLD.emberOrange, alpha: 0.38, cap: 'round' });
+  g.moveTo(tailX, tailY).lineTo(p.x - ux * 4 * s, p.y - uy * 4 * s).stroke({ width: (bigRocket ? 7 : 5) * 1, color: flame, alpha: 0.42, cap: 'round' });
   g.moveTo(p.x - ux * 11 * s, p.y - uy * 11 * s).lineTo(p.x - ux * 3 * s, p.y - uy * 3 * s).stroke({ width: bigRocket ? 2.8 : 2.2, color: WORLD.rocketCore, alpha: 0.92, cap: 'round' });
   // Fins (dark base; big adds a second swept pair in team colour)
-  g.poly([bx + px * 2 * s, by + py * 2 * s, bx - ux * 5 * s + px * (bigRocket ? 8 : 5.5) * s, by - uy * 5 * s + py * (bigRocket ? 8 : 5.5) * s, bx + ux * 3 * s + px * 4.5 * s, by + uy * 3 * s + py * 4.5 * s]).fill({ color: WORLD.rocketFin, alpha: 1 });
-  g.poly([bx + px * 2 * s, by + py * 2 * s, bx - ux * 5 * s + px * (bigRocket ? 8 : 5.5) * s, by - uy * 5 * s + py * (bigRocket ? 8 : 5.5) * s, bx + ux * 3 * s + px * 4.5 * s, by + uy * 3 * s + py * 4.5 * s]).stroke({ width: 1.4, color: teamColor, alpha: 0.7 });
+  g.poly([bx + px * 2 * s, by + py * 2 * s, bx - ux * 5 * s + px * (bigRocket ? 8 : 5.5) * s, by - uy * 5 * s + py * (bigRocket ? 8 : 5.5) * s, bx + ux * 3 * s + px * 4.5 * s, by + uy * 3 * s + py * 4.5 * s]).fill({ color: fin, alpha: 1 });
+  g.poly([bx + px * 2 * s, by + py * 2 * s, bx - ux * 5 * s + px * (bigRocket ? 8 : 5.5) * s, by - uy * 5 * s + py * (bigRocket ? 8 : 5.5) * s, bx + ux * 3 * s + px * 4.5 * s, by + uy * 3 * s + py * 4.5 * s]).stroke({ width: 1.4, color: WORLD.iron, alpha: 0.8, join: 'round' });
+  g.poly([bx - px * 2 * s, by - py * 2 * s, bx - ux * 5 * s - px * (bigRocket ? 8 : 5.5) * s, by - uy * 5 * s - py * (bigRocket ? 8 : 5.5) * s, bx + ux * 3 * s - px * 4.5 * s, by + uy * 3 * s - py * 4.5 * s]).fill({ color: fin, alpha: 1 });
+  g.poly([bx - px * 2 * s, by - py * 2 * s, bx - ux * 5 * s - px * (bigRocket ? 8 : 5.5) * s, by - uy * 5 * s - py * (bigRocket ? 8 : 5.5) * s, bx + ux * 3 * s - px * 4.5 * s, by + uy * 3 * s - py * 4.5 * s]).stroke({ width: 1.4, color: WORLD.iron, alpha: 0.8, join: 'round' });
   if (bigRocket) {
     g.poly([p.x + ux * 5 * s, p.y + uy * 5 * s, p.x + ux * 5 * s + px * 4.5 * s + ux * 6 * s, p.y + uy * 5 * s + py * 4.5 * s + uy * 6 * s, p.x + ux * 10 * s + px * 8.5 * s, p.y + uy * 10 * s + py * 8.5 * s]).fill({ color: bright, alpha: 0.9 });
     g.poly([p.x + ux * 5 * s, p.y + uy * 5 * s, p.x + ux * 5 * s - px * 4.5 * s + ux * 6 * s, p.y + uy * 5 * s - py * 4.5 * s + uy * 6 * s, p.x + ux * 10 * s - px * 8.5 * s, p.y + uy * 10 * s - py * 8.5 * s]).fill({ color: bright, alpha: 0.9 });
   }
   // Body: dark dart + team band + cream nose
-  g.poly([p.x + ux * 11 * s, p.y + uy * 11 * s, p.x + ux * 2 * s + px * 3.6 * s, p.y + uy * 2 * s + py * 3.6 * s, bx + px * 3.6 * s, by + py * 3.6 * s, bx - px * 3.6 * s, by - py * 3.6 * s, p.x + ux * 2 * s - px * 3.6 * s, p.y + uy * 2 * s - py * 3.6 * s]).fill({ color: WORLD.rocketBody, alpha: 1 });
+  g.poly([p.x + ux * 11 * s, p.y + uy * 11 * s, p.x + ux * 2 * s + px * 3.6 * s, p.y + uy * 2 * s + py * 3.6 * s, bx + px * 3.6 * s, by + py * 3.6 * s, bx - px * 3.6 * s, by - py * 3.6 * s, p.x + ux * 2 * s - px * 3.6 * s, p.y + uy * 2 * s - py * 3.6 * s]).fill({ color: hull, alpha: 1 });
   g.poly([p.x + ux * 4 * s + px * 3.6 * s, p.y + uy * 4 * s + py * 3.6 * s, p.x - ux * 3 * s + px * 3.6 * s, p.y - uy * 3 * s + py * 3.6 * s, p.x - ux * 3 * s - px * 3.6 * s, p.y - uy * 3 * s - py * 3.6 * s, p.x + ux * 4 * s - px * 3.6 * s, p.y + uy * 4 * s - py * 3.6 * s]).fill({ color: teamColor, alpha: 1 });
-  g.poly([p.x + ux * 11 * s, p.y + uy * 11 * s, p.x + ux * 4 * s + px * 3.6 * s, p.y + uy * 4 * s + py * 3.6 * s, p.x + ux * 4 * s - px * 3.6 * s, p.y + uy * 4 * s - py * 3.6 * s]).fill({ color: WORLD.cream, alpha: 1 });
-  g.circle(p.x + ux * 8.5 * s, p.y + uy * 8.5 * s, bigRocket ? 7 : 5).fill({ color: bright, alpha: 0.3 });
-  g.circle(p.x + ux * 8.5 * s, p.y + uy * 8.5 * s, bigRocket ? 2.8 : 2.2).fill({ color: WORLD.white, alpha: 0.95 });
+  g.poly([p.x + ux * 11 * s, p.y + uy * 11 * s, p.x + ux * 4 * s + px * 3.6 * s, p.y + uy * 4 * s + py * 3.6 * s, p.x + ux * 4 * s - px * 3.6 * s, p.y + uy * 4 * s - py * 3.6 * s]).fill({ color: WORLD.parchment, alpha: 1 });
+  g.circle(p.x + ux * 8.5 * s, p.y + uy * 8.5 * s, bigRocket ? 7 : 5).fill({ color: flame, alpha: 0.32 });
+  diamond(g, p.x + ux * 8.5 * s, p.y + uy * 8.5 * s, bigRocket ? 3.2 : 2.5, vale ? WORLD.crystal : WORLD.emberOrange, 0.98);
+  diamond(g, p.x + ux * 8.5 * s, p.y + uy * 8.5 * s, 1.3, WORLD.parchment, 0.98);
+  // rivets along the casing band
+  g.circle(p.x - ux * 1 * s + px * 2.2 * s, p.y - uy * 1 * s + py * 2.2 * s, 0.9 * s).fill({ color: WORLD.iron, alpha: 0.85 });
+  g.circle(p.x - ux * 1 * s - px * 2.2 * s, p.y - uy * 1 * s - py * 2.2 * s, 0.9 * s).fill({ color: WORLD.iron, alpha: 0.85 });
 }
 
 export interface ShellView {
@@ -570,14 +649,18 @@ export function drawShell(g: Graphics, p: ShellView): void {
   const uy = totalDy / totalLen;
   // Shadow on ground
   g.ellipse(p.x + 2, p.y + 3, Math.max(0.5, (4.5 - 1.5 * Math.sin(t * Math.PI)) * s), Math.max(0.5, (3 - Math.sin(t * Math.PI)) * s)).fill({ color: WORLD.shellShadow, alpha: 0.34 });
-  // Trail
-  g.moveTo(p.x - ux * 24 * s, p.y - uy * 24 * s - lift * 0.8).lineTo(p.x, p.y - lift).stroke({ width: 4 * s, color: WORLD.shellTrail, alpha: 0.3, cap: 'round' });
-  g.moveTo(p.x - ux * 12 * s, p.y - uy * 12 * s - lift * 0.92).lineTo(p.x, p.y - lift).stroke({ width: 2 * s, color: WORLD.goldBright, alpha: 0.8, cap: 'round' });
-  // Shell body: ember glow, hot gold core, cream pip, dark casing band
-  g.circle(p.x, p.y - lift, 15 * s).fill({ color: WORLD.emberOrange, alpha: 0.22 });
-  g.circle(p.x, p.y - lift, 4.2 * s).fill({ color: WORLD.goldBright, alpha: 1 });
-  g.circle(p.x, p.y - lift, 4.2 * s).stroke({ width: 1.6, color: WORLD.gold, alpha: 1 });
-  g.circle(p.x - ux * 1 * s, p.y - lift - uy * 1 * s, 2 * s).fill({ color: WORLD.cream, alpha: 1 });
+  const vale = p.team === 0;
+  const glow = vale ? WORLD.crystal : WORLD.emberOrange;
+  const casing = vale ? WORLD.brass : WORLD.copper;
+  // Trail: ley-crystal (Vale) / ember (Gloam)
+  g.moveTo(p.x - ux * 24 * s, p.y - uy * 24 * s - lift * 0.8).lineTo(p.x, p.y - lift).stroke({ width: 4 * s, color: glow, alpha: 0.3, cap: 'round' });
+  g.moveTo(p.x - ux * 12 * s, p.y - uy * 12 * s - lift * 0.92).lineTo(p.x, p.y - lift).stroke({ width: 2 * s, color: WORLD.brassBright, alpha: 0.85, cap: 'round' });
+  // Shell body: glow, brass/copper casing, diamond core, iron band
+  g.circle(p.x, p.y - lift, 15 * s).fill({ color: glow, alpha: 0.22 });
+  g.circle(p.x, p.y - lift, 4.6 * s).fill({ color: casing, alpha: 1 });
+  g.circle(p.x, p.y - lift, 4.6 * s).stroke({ width: 1.6, color: WORLD.iron, alpha: 1 });
+  diamond(g, p.x, p.y - lift, 3 * s, vale ? WORLD.crystal : WORLD.emberOrange, 1);
+  diamond(g, p.x - ux * 1 * s, p.y - lift - uy * 1 * s, 1.4 * s, WORLD.parchment, 1);
   if (bigShell) {
     g.circle(p.x, p.y - lift, 8.5 * s).stroke({ width: 1.8, color: TEAM_FX[p.team], alpha: 0.55 });
   }
@@ -614,14 +697,17 @@ export function drawBuildBeam(g: Graphics, worker: BuildBeamWorker, bp: BuildBea
   const ex = worker.x + Math.cos(emitterAngle) * emitterDist;
   const ey = worker.y + Math.sin(emitterAngle) * emitterDist;
   const pulse = 0.72 + 0.28 * Math.sin(time * 16 + bp.id);
-  g.moveTo(ex, ey).lineTo(bp.x, bp.y).stroke({ width: 7, color, alpha: 0.16 * pulse });
-  g.moveTo(ex, ey).lineTo(bp.x, bp.y).stroke({ width: 2.4, color: bright, alpha: 0.8 * pulse });
+  const beam = team === 0 ? WORLD.crystal : WORLD.emberOrange;
+  g.moveTo(ex, ey).lineTo(bp.x, bp.y).stroke({ width: 8, color: beam, alpha: 0.18 * pulse, cap: 'round' });
+  g.moveTo(ex, ey).lineTo(bp.x, bp.y).stroke({ width: 3.6, color, alpha: 0.35 * pulse, cap: 'round' });
+  g.moveTo(ex, ey).lineTo(bp.x, bp.y).stroke({ width: 1.8, color: WORLD.parchment, alpha: 0.85 * pulse, cap: 'round' });
+  diamond(g, ex, ey, 4.5, team === 0 ? WORLD.brassBright : WORLD.copper, 0.95);
   for (let k = 0; k < 3; k++) {
     const t = (time * 1.5 + k / 3 + (bp.id % 5) * 0.07) % 1;
     const px = ex + (bp.x - ex) * t;
     const py = ey + (bp.y - ey) * t;
     const wobble = Math.sin(t * Math.PI) * 9;
-    g.circle(px + wobble * 0.3, py - wobble, 2 + Math.sin(time * 22 + k * 2) * 0.6).fill({ color: WORLD.goldBright, alpha: 0.9 });
+    diamond(g, px + wobble * 0.3, py - wobble, 2.6 + Math.sin(time * 22 + k * 2) * 0.6, k % 2 ? WORLD.brassBright : WORLD.crystal, 0.95);
   }
   // Construction sparks around the site
   for (let k = 0; k < 4; k++) {
@@ -648,14 +734,14 @@ export function drawReclaimBeam(g: Graphics, wreck: ReclaimBeamWreck, worker: Re
   if (inRange) {
     const pulse = 0.7 + 0.3 * Math.sin(time * 15 + worker.id);
     const color = TEAM_MAIN[worker.team];
-    g.moveTo(wreck.x, wreck.y).lineTo(worker.x, worker.y).stroke({ width: 6, color: WORLD.gold, alpha: 0.16 * pulse, cap: 'round' });
+    g.moveTo(wreck.x, wreck.y).lineTo(worker.x, worker.y).stroke({ width: 7, color: WORLD.brass, alpha: 0.2 * pulse, cap: 'round' });
     g.moveTo(wreck.x, wreck.y).lineTo(worker.x, worker.y).stroke({ width: 2.2, color: WORLD.goldBright, alpha: 0.8 * pulse, cap: 'round' });
     for (let k = 0; k < 5; k++) {
       const t = (time * 1.9 + k / 5 + (worker.id % 7) * 0.05) % 1;
       const px = wreck.x + (worker.x - wreck.x) * t;
       const py = wreck.y + (worker.y - wreck.y) * t;
       const side = Math.sin(t * Math.PI) * 12;
-      g.circle(px + side * 0.35, py - side, 2.4 + Math.sin(time * 20 + k) * 0.7).fill({ color: k % 2 === 0 ? WORLD.gold : WORLD.goldBright, alpha: 0.95 });
+      diamond(g, px + side * 0.35, py - side, 3 + Math.sin(time * 20 + k) * 0.7, k % 2 === 0 ? WORLD.brass : WORLD.brassBright, 0.95);
     }
     g.circle(worker.x, worker.y, 8 + 2 * Math.sin(time * 9 + worker.id)).stroke({ width: 2, color, alpha: 0.45 });
   } else {
@@ -678,13 +764,15 @@ export interface NodeFxView {
 
 /** Free-node ground pulse ring (Iron = vale gold, Ley vent = ward cyan; rich Iron has a second ring). */
 export function drawNodePulse(g: Graphics, node: NodeFxView, time: number): void {
-  const color = node.type === 'mass' ? WORLD.gold : WORLD.wardCyan;
+  const color = node.type === 'mass' ? WORLD.brassBright : WORLD.crystal;
   const phase = time * 2.3 + node.id * 1.17;
   const pulse = 0.5 + 0.5 * Math.sin(phase);
   const rad = node.radius + 7 + pulse * 3.5;
-  g.circle(node.x, node.y, rad).stroke({ width: 2.2, color, alpha: 0.24 + pulse * 0.2 });
+  g.circle(node.x, node.y, rad).stroke({ width: 2.4, color, alpha: 0.3 + pulse * 0.25 });
+  ringTicks(g, node.x, node.y, rad - 3, rad + 3, 8, phase * 0.3, node.type === 'mass' ? WORLD.brass : WORLD.crystalDeep, 2.2, 0.35 + pulse * 0.3);
   if (node.type === 'mass' && node.richness > 1) {
-    g.circle(node.x, node.y, rad + 7).stroke({ width: 1.5, color, alpha: 0.12 + pulse * 0.12 });
+    g.circle(node.x, node.y, rad + 7).stroke({ width: 1.8, color: WORLD.gold, alpha: 0.18 + pulse * 0.16 });
+    diamond(g, node.x, node.y - rad - 7, 3.4, WORLD.brassBright, 0.5 + pulse * 0.4);
   }
 }
 
@@ -705,6 +793,7 @@ export function drawBlightPatch(g: Graphics, p: BlightPatchView, time: number): 
   g.circle(p.x, p.y, p.radius).stroke({ width: 3, color: WORLD.sickly, alpha: 0.35 + 0.35 * k });
   g.circle(p.x, p.y, p.radius * (0.45 + 0.3 * pulse)).stroke({ width: 2, color: WORLD.patchInner, alpha: 0.3 + 0.3 * k });
   g.circle(p.x, p.y, p.radius * k).stroke({ width: 1.6, color: WORLD.confirm, alpha: 0.4 });
+  ringTicks(g, p.x, p.y, p.radius * 0.92, p.radius * 1.04, 9, p.id, WORLD.sickly, 2.4, 0.35 + 0.35 * k);
 }
 
 export interface TelegraphView {
@@ -731,7 +820,6 @@ export function drawTelegraph(
   if (!t || t.dur <= 0) return;
   const p = clamp(t.t / t.dur, 0, 1);
   const col = WORLD.danger;
-  const edge = WORLD.coral;
   const ax = t.x ?? ux;
   const ay = t.y ?? uy;
   if (t.kind === 'lane') {
@@ -750,8 +838,14 @@ export function drawTelegraph(
     ];
     g.poly(quad(0, len)).fill({ color: col, alpha: 0.12 });
     g.poly(quad(0, len)).stroke({ width: 2.4, color: col, alpha: 0.72 });
-    g.poly(quad(0, len * p)).fill({ color: col, alpha: 0.32 });
-    g.poly(quad(len * p - 6, len * p + 6)).fill({ color: edge, alpha: 0.85 });
+    g.poly(quad(0, len * p)).fill({ color: col, alpha: 0.34 });
+    g.poly(quad(len * p - 6, len * p + 6)).fill({ color: WORLD.coral, alpha: 0.9 });
+    // chevron teeth along the lane edges (direction reads on phone)
+    for (let i = 1; i <= 4; i++) {
+      const d0 = (len * i) / 5;
+      g.moveTo(ax + dxu * d0 + px * halfW, ay + dyu * d0 + py * halfW).lineTo(ax + dxu * (d0 + 14), ay + dyu * (d0 + 14)).lineTo(ax + dxu * d0 - px * halfW, ay + dyu * d0 - py * halfW);
+    }
+    g.stroke({ width: 2.2, color: WORLD.coral, alpha: 0.55, join: 'round', cap: 'round' });
   } else if (t.kind === 'swipe') {
     const r = t.radius ?? 150;
     const a0 = t.angle - 1.15;
@@ -761,15 +855,18 @@ export function drawTelegraph(
     if (p > 0.01) {
       g.moveTo(ax, ay).arc(ax, ay, r, a0, a0 + sweep * p).closePath().fill({ color: col, alpha: 0.32 });
       const aTip = a0 + sweep * p;
-      g.moveTo(ax, ay).lineTo(ax + Math.cos(aTip) * r, ay + Math.sin(aTip) * r).stroke({ width: 2.6, color: edge, alpha: 0.9, cap: 'round' });
+      g.moveTo(ax, ay).lineTo(ax + Math.cos(aTip) * r, ay + Math.sin(aTip) * r).stroke({ width: 3, color: WORLD.coral, alpha: 0.95, cap: 'round' });
+      ringTicks(g, ax, ay, r - 8, r, 7, a0, WORLD.coral, 2.2, 0.7);
     }
   } else {
     const r = t.kind === 'slam' ? (t.radius ?? 96) : uRadius + 26;
     g.circle(ax, ay, r).fill({ color: col, alpha: 0.1 });
     g.circle(ax, ay, r).stroke({ width: 2.6, color: col, alpha: 0.75 });
     if (p > 0.01) {
-      g.circle(ax, ay, r * p).fill({ color: col, alpha: 0.3 });
-      g.circle(ax, ay, r * p).stroke({ width: 2.2, color: edge, alpha: 0.9 });
+      g.circle(ax, ay, r * p).fill({ color: col, alpha: 0.32 });
+      g.circle(ax, ay, r * p).stroke({ width: 2.6, color: WORLD.coral, alpha: 0.95 });
+      ringTicks(g, ax, ay, r - 7, r + 2, 12, 0.2, WORLD.coral, 2.4, 0.75);
+      diamond(g, ax, ay, 5, WORLD.parchment, 0.85);
     }
     if (t.kind === 'charge') {
       const reach = (uRange ?? 180) * 1.2;
@@ -788,37 +885,47 @@ export function drawRallyLine(g: Graphics, sx: number, sy: number, x: number, y:
 
 /** Radar sensor ring (dashed, 78 dashes; phase = time * 0.05 + building id). */
 export function drawRadarRange(g: Graphics, x: number, y: number, radius: number, color: number, emphasize: boolean, phase: number): void {
-  drawDashedCircle(g, x, y, radius, color, emphasize ? 2.6 : 1.6, emphasize ? 0.4 : 0.13, 78, phase);
+  drawDashedCircle(g, x, y, radius, color, emphasize ? 2.8 : 1.8, emphasize ? 0.45 : 0.16, 78, phase);
+  ringTicks(g, x, y, radius - 6, radius + 6, 4, phase, WORLD.crystal, emphasize ? 3 : 2, emphasize ? 0.8 : 0.35);
+  diamond(g, x, y - radius, emphasize ? 4.5 : 3, WORLD.brassBright, emphasize ? 0.9 : 0.4);
 }
 
 /** Repair Bay radius circle. */
 export function drawRepairRange(g: Graphics, x: number, y: number, radius: number, emphasize: boolean): void {
-  g.circle(x, y, radius).stroke({ width: emphasize ? 2.4 : 1.6, color: WORLD.confirm, alpha: emphasize ? 0.36 : 0.13 });
+  g.circle(x, y, radius).stroke({ width: emphasize ? 2.6 : 1.8, color: WORLD.confirm, alpha: emphasize ? 0.42 : 0.16 });
+  ringTicks(g, x, y, radius - 5, radius + 5, 8, 0.4, WORLD.crystal, 2, emphasize ? 0.6 : 0.25);
 }
 
 /** Attack-move cursor reticle. */
 export function drawAttackReticle(g: Graphics, x: number, y: number, time: number): void {
   const r = 15 + Math.sin(time * 6) * 2;
-  g.circle(x, y, r).stroke({ width: 2, color: WORLD.gold, alpha: 0.9 });
-  g.circle(x, y, 2.4).fill({ color: WORLD.gold, alpha: 0.95 });
+  g.circle(x, y, r).stroke({ width: 4.4, color: WORLD.iron, alpha: 0.6 });
+  g.circle(x, y, r).stroke({ width: 2.2, color: WORLD.brassBright, alpha: 0.95 });
+  diamond(g, x, y, 3.4, WORLD.copper, 0.95);
+  diamond(g, x, y, 1.6, WORLD.parchment, 0.95);
   g.moveTo(x - r - 6, y).lineTo(x - r + 3, y).moveTo(x + r - 3, y).lineTo(x + r + 6, y);
   g.moveTo(x, y - r - 6).lineTo(x, y - r + 3).moveTo(x, y + r - 3).lineTo(x, y + r + 6);
-  g.stroke({ width: 2, color: WORLD.gold, alpha: 0.9, cap: 'round' });
+  g.stroke({ width: 2.2, color: WORLD.brassBright, alpha: 0.95, cap: 'round' });
 }
 
 /** Builder range circle shown while placing a building (34 dashes; phase = time * 0.08). */
 export function drawBuildRangeRing(g: Graphics, x: number, y: number, range: number, color: number, alpha: number, phase: number): void {
-  drawDashedCircle(g, x, y, range, color, 2, alpha, 34, phase);
+  drawDashedCircle(g, x, y, range, color, 2.2, alpha, 34, phase);
+  ringTicks(g, x, y, range - 5, range + 5, 4, phase, WORLD.brass, 2.4, Math.min(1, alpha + 0.25));
 }
 
 /** Building placement ring: valid = confirm green, invalid = danger red with an X; snapped adds a 46px gold ring. */
 export function drawPlacementRing(g: Graphics, x: number, y: number, radius: number, valid: boolean, snapped: boolean): void {
   const color = valid ? WORLD.confirm : WORLD.danger;
-  g.circle(x, y, radius + 5).fill({ color, alpha: 0.1 });
-  g.circle(x, y, radius + 5).stroke({ width: 2.6, color, alpha: 0.95 });
-  g.circle(x, y, 5).fill({ color, alpha: 0.8 });
+  g.circle(x, y, radius + 5).fill({ color: valid ? WORLD.crystal : color, alpha: 0.12 });
+  g.circle(x, y, radius + 5).stroke({ width: 4.8, color: WORLD.iron, alpha: 0.55 });
+  g.circle(x, y, radius + 5).stroke({ width: 2.6, color, alpha: 0.98 });
+  ringTicks(g, x, y, radius - 1, radius + 11, 4, Math.PI / 4, valid ? WORLD.brassBright : WORLD.danger, 3, 0.95);
+  diamond(g, x, y, 5.5, color, 0.9);
+  diamond(g, x, y, 2.4, WORLD.parchment, 0.9);
   if (snapped) {
-    g.circle(x, y, 46).stroke({ width: 1.8, color: valid ? WORLD.gold : WORLD.danger, alpha: 0.55 });
+    g.circle(x, y, 46).stroke({ width: 2, color: valid ? WORLD.brassBright : WORLD.danger, alpha: 0.65 });
+    ringTicks(g, x, y, 40, 52, 4, 0, valid ? WORLD.brass : WORLD.danger, 2.4, 0.7);
   }
   if (!valid) {
     const r = radius + 11;

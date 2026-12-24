@@ -1,43 +1,56 @@
 import { MAP_HEIGHT, MAP_WIDTH } from '../game/map';
 import type { MapData, Obstacle } from '../game/types';
+import { VALE } from './palette';
 
 // -----------------------------------------------------------------------------
-// Terrain art for the Sundered Age theme (Tael's palette, code-drawn only).
-// Ashen Vale: grey-green ash fields, ember cracks in the centre, dead white
-// trees, warm grey ruins. The Riftmere: teal lakes split by a violet ley rift
-// with brass tide-gates at the chokepoints. Ground stays low-contrast so
-// units, ley and danger warnings are the only saturated things.
+// Terrain art — high-res 64-bit retro medieval Atlantis-tech steampunk.
+// Ashen Vale: light moss-and-parchment Vale ground shading to light ash-rust
+// Gloam ground, flush ember seams in the centre. The Riftmere: the same light
+// ground split by deep teal lakes, a crystal ley line running through the
+// water, and one plank-and-brass causeway through the central gap.
+//
+// WALKABILITY CONTRACT (Joseph-approved): what you see is where you can walk.
+//  - Walkable = LIGHT, smooth and wide: open ground, paved lanes, base pads,
+//    node beds and the causeway deck are all pale parchment / stone-light.
+//  - Blocked = DARK with a clear rounded edge: deep water, cliffs, dense
+//    forest, ruins and crystal clusters are dark discs whose rim sits exactly
+//    on the obstacle's collision circle (radius from map data) — never
+//    jagged, never shrinking inside the circle (invisible wall), never
+//    spilling outside it (fake blocker).
+//  - Nothing stands on walkable ground: no trees, ruin stones or crystals
+//    outside obstacle discs. Ground detail is flush only (tile joints, ley
+//    inlay, dither, grass tufts, paving) so it can never read as a blocker.
+//  - Lanes are routed through the real gaps in the map data and obstacles are
+//    drawn over them, so a lane visibly stops at a blocked edge instead of
+//    promising a route through it. The causeway deck stays inside the true
+//    gap between the Riftmere lake chains and gate cliffs.
 // Deterministic: all variation comes from mulberry32 seeds (no Math.random).
 // -----------------------------------------------------------------------------
 
-const T = {
-  moss: '#2E4A38',
-  mossLight: '#3A5C44',
-  mossDark: '#243C2E',
-  water: '#1F6F78',
-  shallow: '#3FA3A0',
-  foam: '#D8EFE6',
-  stone: '#8A8578',
-  stoneShadow: '#5C574C',
-  mossCap: '#4E7A4A',
-  brass: '#C9973F',
-  brassBright: '#EBC06A',
-  verdigris: '#4FA08C',
-  coral: '#E07856',
-  ley: '#9B6DFF',
-  leyHalo: '#D9C6FF',
-  ash: '#7A756E',
-  paleAsh: '#9AA08F',
-  ember: '#E06A2C',
-  emberHot: '#FFB35C',
-  emberPale: '#FFE0A8',
-  deadWood: '#D9D6C8',
-  deadWoodShade: '#8E8C80',
-  ink: '#16231D',
-};
-
 const W = MAP_WIDTH;
 const H = MAP_HEIGHT;
+
+// Local tints derived from VALE tokens (light walkable ground / dark blocked).
+const GROUND = {
+  valeLight: '#b3c491', // pale moss + parchment, Vale half
+  valeMid: '#a4ba84',
+  centre: '#c4c096', // parchment-moss midfield
+  gloamMid: '#c9b489', // light ash-rust, Gloam half (still clearly walkable)
+  gloamLight: '#d3bd93',
+  lane: '#e8dcc0', // VALE.parchment
+  laneCentre: '#f2ead8', // VALE.textCream
+  pad: '#d8cfae',
+  bed: '#e2d6b4',
+  deepWater: '#0d3f46',
+  waterMid: '#14525a',
+  forestDark: '#1c3325',
+  forestMid: '#274a33',
+  ruinDark: '#333b42', // VALE.iron
+  ruinMid: '#46545a', // VALE.slate
+  mesaDark: '#2c343a',
+  crystalBase: '#0e3a3c',
+  charDark: '#241a16',
+};
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -48,31 +61,6 @@ function mulberry32(seed: number): () => number {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function blobPoints(cx: number, cy: number, rx: number, ry: number, rnd: () => number, n = 10, jitter = 0.2): number[][] {
-  const pts: number[][] = [];
-  for (let i = 0; i < n; i++) {
-    const a = (i / n) * Math.PI * 2;
-    const r = 1 + (rnd() - 0.5) * 2 * jitter;
-    pts.push([cx + Math.cos(a) * rx * r, cy + Math.sin(a) * ry * r]);
-  }
-  return pts;
-}
-
-function smoothClosed(ctx: CanvasRenderingContext2D, pts: number[][]): void {
-  const n = pts.length;
-  ctx.beginPath();
-  const mid = (a: number[], b: number[]) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  const first = mid(pts[n - 1], pts[0]);
-  ctx.moveTo(first[0], first[1]);
-  for (let i = 0; i < n; i++) {
-    const p = pts[i];
-    const next = pts[(i + 1) % n];
-    const m = mid(p, next);
-    ctx.quadraticCurveTo(p[0], p[1], m[0], m[1]);
-  }
-  ctx.closePath();
 }
 
 function smoothOpen(ctx: CanvasRenderingContext2D, pts: number[][]): void {
@@ -91,23 +79,6 @@ function mirrorPts(pts: number[][]): number[][] {
   return pts.map(([x, y]) => [W - x, H - y]);
 }
 
-function fillPoly(ctx: CanvasRenderingContext2D, pts: number[][], fill: string | CanvasGradient, stroke?: string, lw = 2): void {
-  ctx.beginPath();
-  for (let i = 0; i < pts.length; i++) {
-    if (i === 0) ctx.moveTo(pts[i][0], pts[i][1]);
-    else ctx.lineTo(pts[i][0], pts[i][1]);
-  }
-  ctx.closePath();
-  ctx.fillStyle = fill;
-  ctx.fill();
-  if (stroke) {
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = lw;
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-  }
-}
-
 function halo(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, color: string): void {
   const g = ctx.createRadialGradient(x, y, 0, x, y, r);
   g.addColorStop(0, color);
@@ -116,570 +87,683 @@ function halo(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, co
   ctx.fillRect(x - r, y - r, r * 2, r * 2);
 }
 
-function distToNodes(map: MapData, x: number, y: number): number {
-  let d = Infinity;
-  for (const n of map.nodes) {
-    const dn = Math.hypot(n.x - x, n.y - y) - (n.richness > 1 ? 96 : 78);
-    if (dn < d) d = dn;
+function distToSeg(px: number, py: number, a: number[], b: number[]): number {
+  const vx = b[0] - a[0];
+  const vy = b[1] - a[1];
+  const len2 = vx * vx + vy * vy || 1;
+  const t = Math.max(0, Math.min(1, ((px - a[0]) * vx + (py - a[1]) * vy) / len2));
+  return Math.hypot(px - (a[0] + vx * t), py - (a[1] + vy * t));
+}
+
+/** True on the Gloam (top-right) side of the map diagonal. */
+function gloamSide(x: number, y: number): boolean {
+  return (x - W / 2) / (W / 2) + (H / 2 - y) / (H / 2) > 0.25;
+}
+
+// -----------------------------------------------------------------------------
+// Lanes: wide, light, paved visual routes through the real gaps.
+// Waypoints sit on bases / nodes / lane junctions from the map data; every
+// segment was checked to clear obstacle circles by more than the lane
+// half-width (narrowing only at the Riftmere west chokepoint, where the gap
+// between lake and cliff really is that narrow).
+// -----------------------------------------------------------------------------
+
+interface Lane { pts: number[][]; width: number; main?: boolean }
+
+function lanesFor(map: MapData): Lane[] {
+  const p = map.playerBase;
+  const e = map.enemyBase;
+  if (map.id === 'rift-narrows') {
+    const main: Lane = {
+      pts: [[p.x, p.y], [900, 1580], [1260, 1320], [1600, 1100], [1940, 880], [2300, 620], [e.x, e.y]],
+      width: 124, main: true,
+    };
+    const south: Lane = { pts: [[p.x, p.y], [760, 1720], [1020, 1440], [1260, 1320]], width: 100 };
+    const west: Lane = { pts: [[p.x, p.y], [300, 1580], [460, 1120], [490, 727], [660, 440], [820, 260]], width: 84 };
+    const north: Lane = { pts: [[820, 260], [1240, 195], [1600, 180], [1960, 195], [2380, 260]], width: 96 };
+    return [south, mirrorLane(south), west, mirrorLane(west), north, main];
   }
-  return d;
+  const main: Lane = {
+    pts: [[p.x, p.y], [1040, 1418], [1600, 1100], [2160, 782], [e.x, e.y]],
+    width: 132, main: true,
+  };
+  const flank: Lane = { pts: [[p.x, p.y], [760, 1400], [820, 1080], [760, 760]], width: 104 };
+  const mid: Lane = { pts: [[p.x, p.y], [880, 1580], [1280, 1280], [1600, 1100]], width: 104 };
+  return [flank, mirrorLane(flank), mid, mirrorLane(mid), main];
 }
 
-// -----------------------------------------------------------------------------
-// Water (The Riftmere lakes)
-// -----------------------------------------------------------------------------
+function mirrorLane(lane: Lane): Lane {
+  return { pts: mirrorPts(lane.pts), width: lane.width, main: lane.main };
+}
 
-function drawWaterBank(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number): void {
-  // Shallow teal shelf + dark rim shadow
-  ctx.beginPath();
-  ctx.ellipse(x + radius * 0.05, y + radius * 0.09, radius * 1.2, radius * 1.12, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(10,24,20,0.45)';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(x, y, radius * 1.14, radius * 1.07, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(63,163,160,0.42)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(216,239,230,0.22)';
-  ctx.lineWidth = 5;
+function drawLane(ctx: CanvasRenderingContext2D, lane: Lane, seed: number): void {
+  const { pts, width } = lane;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  // Curb shadow: a soft dark edge so the light lane reads as a raised road,
+  // kept thin so it never looks like blocked ground beside the lane.
+  smoothOpen(ctx, pts);
+  ctx.strokeStyle = 'rgba(70,84,90,0.5)';
+  ctx.lineWidth = width + 14;
   ctx.stroke();
-}
-
-function drawWaterBody(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number): void {
-  const g = ctx.createRadialGradient(x - radius * 0.25, y - radius * 0.3, radius * 0.08, x, y, radius);
-  g.addColorStop(0, '#2A7F86');
-  g.addColorStop(0.5, T.water);
-  g.addColorStop(1, '#14525A');
-  ctx.beginPath();
-  ctx.ellipse(x, y, radius, radius, 0, 0, Math.PI * 2);
-  ctx.fillStyle = g;
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(10,40,44,0.65)';
-  ctx.lineWidth = 4;
+  // Paved body + lighter worn centre.
+  smoothOpen(ctx, pts);
+  ctx.strokeStyle = GROUND.lane;
+  ctx.lineWidth = width;
   ctx.stroke();
-}
-
-function drawWaterDetails(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, seed: number): void {
-  const rnd = mulberry32(seed * 577 + 19);
-  // Shoreline foam arcs
-  for (let i = 0; i < 6; i++) {
-    const a = 0.2 + rnd() * 5.6;
-    const arc = 0.25 + rnd() * 0.45;
-    ctx.beginPath();
-    ctx.arc(x, y, radius * (0.93 + rnd() * 0.04), a, a + arc);
-    ctx.strokeStyle = `rgba(216,239,230,${0.2 + rnd() * 0.22})`;
-    ctx.lineWidth = 2 + rnd() * 2.2;
-    ctx.lineCap = 'round';
+  smoothOpen(ctx, pts);
+  ctx.strokeStyle = GROUND.laneCentre;
+  ctx.lineWidth = width * 0.62;
+  ctx.stroke();
+  // Brass curb rails: twin inlay lines just inside each edge.
+  for (const off of [-width / 2 + 7, width / 2 - 7]) {
+    const edge = pts.map(([x, y], i) => {
+      const a = pts[Math.max(0, i - 1)];
+      const b = pts[Math.min(pts.length - 1, i + 1)];
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const l = Math.hypot(dx, dy) || 1;
+      return [x + (-dy / l) * off, y + (dx / l) * off];
+    });
+    smoothOpen(ctx, edge);
+    ctx.strokeStyle = 'rgba(176,138,62,0.75)';
+    ctx.lineWidth = 4;
     ctx.stroke();
   }
-  // Ripple glints
-  for (let i = 0; i < 9; i++) {
+  // Paving joints: short flush ticks across the lane, seeded spacing.
+  const rnd = mulberry32(seed);
+  ctx.strokeStyle = 'rgba(70,84,90,0.28)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, ay] = pts[i];
+    const [bx, by] = pts[i + 1];
+    const len = Math.hypot(bx - ax, by - ay);
+    const ux = (bx - ax) / len;
+    const uy = (by - ay) / len;
+    for (let d = 46 + rnd() * 30; d < len - 30; d += 74 + rnd() * 36) {
+      const cx = ax + ux * d;
+      const cy = ay + uy * d;
+      const half = width / 2 - 12;
+      ctx.beginPath();
+      ctx.moveTo(cx - uy * half, cy + ux * half);
+      ctx.lineTo(cx + uy * half, cy - ux * half);
+      ctx.stroke();
+    }
+  }
+  // Ley inlay down the centre: crystal on Vale lanes, ember-gold on the main
+  // road — flush dashes, clearly a marking, never a barrier.
+  smoothOpen(ctx, pts);
+  ctx.setLineDash([30, 26]);
+  ctx.strokeStyle = lane.main ? 'rgba(176,138,62,0.8)' : 'rgba(20,125,120,0.55)';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+// -----------------------------------------------------------------------------
+// Blocked discs. Every obstacle is drawn as a dark disc filling its exact
+// collision circle, with a bold rounded rim on the circle itself.
+// -----------------------------------------------------------------------------
+
+function blockedBase(ctx: CanvasRenderingContext2D, ob: Obstacle, fill: string | CanvasGradient): void {
+  // Tight contact shadow (reads as shadow, not ground).
+  ctx.beginPath();
+  ctx.ellipse(ob.x + 10, ob.y + 14, ob.radius, ob.radius * 0.96, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(24,32,26,0.28)';
+  ctx.fill();
+  // The blocked disc itself: exactly the collision circle.
+  ctx.beginPath();
+  ctx.arc(ob.x, ob.y, ob.radius, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+function blockedRim(ctx: CanvasRenderingContext2D, ob: Obstacle, rim: string): void {
+  ctx.beginPath();
+  ctx.arc(ob.x, ob.y, ob.radius - 3, 0, Math.PI * 2);
+  ctx.strokeStyle = rim;
+  ctx.lineWidth = 7;
+  ctx.stroke();
+  // Pale top-left catch-light just inside the rim: rounded, raised edge.
+  ctx.beginPath();
+  ctx.arc(ob.x, ob.y, ob.radius - 9, Math.PI * 0.95, Math.PI * 1.65);
+  ctx.strokeStyle = 'rgba(242,234,216,0.35)';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+}
+
+function clipDisc(ctx: CanvasRenderingContext2D, ob: Obstacle, inset = 5): void {
+  ctx.beginPath();
+  ctx.arc(ob.x, ob.y, ob.radius - inset, 0, Math.PI * 2);
+  ctx.clip();
+}
+
+function drawWater(ctx: CanvasRenderingContext2D, ob: Obstacle): void {
+  const { x, y, radius: r } = ob;
+  const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.35, r * 0.1, x, y, r);
+  g.addColorStop(0, VALE.crystalDeep);
+  g.addColorStop(0.55, GROUND.waterMid);
+  g.addColorStop(1, GROUND.deepWater);
+  blockedBase(ctx, ob, g);
+  ctx.save();
+  clipDisc(ctx, ob);
+  const rnd = mulberry32(ob.seed * 577 + 19);
+  // Deep centre pool.
+  ctx.beginPath();
+  ctx.ellipse(x + r * 0.14, y + r * 0.18, r * 0.46, r * 0.36, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(6,34,40,0.5)';
+  ctx.fill();
+  // Ripple glints + crystal sparkles (surface detail, still deep/dark).
+  for (let i = 0; i < 12; i++) {
     const a = rnd() * Math.PI * 2;
-    const rr = radius * (0.15 + rnd() * 0.62);
+    const rr = r * (0.15 + rnd() * 0.68);
     const px = x + Math.cos(a) * rr;
-    const py = y + Math.sin(a) * rr * 0.9;
-    const w = 8 + rnd() * 18;
+    const py = y + Math.sin(a) * rr;
+    const w = 10 + rnd() * 22;
     ctx.beginPath();
     ctx.moveTo(px - w / 2, py);
     ctx.quadraticCurveTo(px, py - 3 - rnd() * 3, px + w / 2, py);
-    ctx.strokeStyle = `rgba(216,239,230,${0.12 + rnd() * 0.16})`;
-    ctx.lineWidth = 1.6 + rnd() * 1.4;
+    ctx.strokeStyle = `rgba(111,216,210,${0.16 + rnd() * 0.2})`;
+    ctx.lineWidth = 2 + rnd() * 1.6;
+    ctx.lineCap = 'round';
     ctx.stroke();
   }
-  // Deep centre pool + top-left highlight
+  for (let i = 0; i < 7; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = r * (0.2 + rnd() * 0.6);
+    ctx.fillStyle = `rgba(57,213,192,${0.25 + rnd() * 0.3})`;
+    ctx.fillRect(x + Math.cos(a) * rr - 2, y + Math.sin(a) * rr - 2, 4, 4);
+  }
+  ctx.restore();
+  // Foam line just INSIDE the rim: the shore is the collision edge itself,
+  // with no shallow shelf outside it to argue about.
   ctx.beginPath();
-  ctx.ellipse(x + radius * 0.12, y + radius * 0.16, radius * 0.44, radius * 0.34, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(12,58,66,0.34)';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(x - radius * 0.28, y - radius * 0.3, radius * 0.3, radius * 0.14, -0.5, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(216,239,230,0.12)';
-  ctx.fill();
+  ctx.arc(x, y, r - 11, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(216,239,230,0.4)';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([26, 18]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  blockedRim(ctx, ob, '#0a2e34');
 }
 
-// -----------------------------------------------------------------------------
-// Stone obstacles: rocks, cliffs (warm grey ruin stone with moss caps)
-// -----------------------------------------------------------------------------
-
-function drawObstacle(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, sides: number, seed: number): void {
-  const rnd = mulberry32(seed * 991 + 7);
-  // Ground shadow
-  ctx.beginPath();
-  ctx.ellipse(x + radius * 0.22, y + radius * 0.3, radius * 1.08, radius * 0.86, 0.3, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(8,18,15,0.5)';
-  ctx.fill();
-
-  // Mossy dust skirt
-  ctx.beginPath();
-  ctx.ellipse(x, y + radius * 0.1, radius * 1.26, radius * 1.1, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(78,122,74,0.12)';
-  ctx.fill();
-
-  const outer: number[][] = [];
-  for (let i = 0; i < sides; i++) {
-    const a = (i / sides) * Math.PI * 2;
-    const r = radius * (0.86 + rnd() * 0.2);
-    outer.push([x + Math.cos(a) * r, y + Math.sin(a) * r]);
+function drawForest(ctx: CanvasRenderingContext2D, ob: Obstacle): void {
+  const { x, y, radius: r } = ob;
+  const gloam = gloamSide(x, y);
+  blockedBase(ctx, ob, gloam ? '#2a241c' : GROUND.forestDark);
+  ctx.save();
+  clipDisc(ctx, ob);
+  const rnd = mulberry32(ob.seed * 991 + 7);
+  // Dense canopy: overlapping dark crowns filling the whole disc.
+  const crowns = Math.max(10, Math.floor(r / 7));
+  for (let i = 0; i < crowns; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = Math.sqrt(rnd()) * r * 0.92;
+    const cx = x + Math.cos(a) * rr;
+    const cy = y + Math.sin(a) * rr;
+    const cr = r * (0.2 + rnd() * 0.17);
+    ctx.beginPath();
+    ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+    ctx.fillStyle = gloam
+      ? (rnd() > 0.5 ? '#33291d' : '#3d2f1e')
+      : (rnd() > 0.5 ? GROUND.forestMid : '#2f5d46');
+    ctx.fill();
+    // Crown catch-light, top-left (64-bit chunky highlight).
+    ctx.beginPath();
+    ctx.arc(cx - cr * 0.28, cy - cr * 0.3, cr * 0.42, 0, Math.PI * 2);
+    ctx.fillStyle = gloam ? 'rgba(138,74,43,0.4)' : 'rgba(74,124,92,0.55)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx - cr * 0.38, cy - cr * 0.42, cr * 0.16, 0, Math.PI * 2);
+    ctx.fillStyle = gloam ? 'rgba(224,106,44,0.35)' : 'rgba(184,196,176,0.5)';
+    ctx.fill();
   }
-  fillPoly(ctx, outer, T.ink, T.ink, 5);
-
-  // Cliff side (offset toward bottom-right)
-  const side: number[][] = outer.map(([px, py]) => [px + (px - x) * 0.04 + radius * 0.07, py + (py - y) * 0.04 + radius * 0.1]);
-  const cliff = ctx.createLinearGradient(x - radius, y - radius, x + radius, y + radius);
-  cliff.addColorStop(0, T.stoneShadow);
-  cliff.addColorStop(0.55, '#4A463D');
-  cliff.addColorStop(1, '#332F29');
-  fillPoly(ctx, side, cliff, T.ink, 4);
-  fillPoly(ctx, outer, cliff, T.ink, 4);
-
-  // Top terrace
-  const top1: number[][] = outer.map(([px, py]) => [
-    x + (px - x) * 0.8 - radius * 0.035,
-    y + (py - y) * 0.8 - radius * 0.055,
-  ]);
-  const topGrad = ctx.createLinearGradient(x - radius, y - radius, x + radius * 0.6, y + radius * 0.7);
-  topGrad.addColorStop(0, '#9C9787');
-  topGrad.addColorStop(0.5, T.stone);
-  topGrad.addColorStop(1, '#6E6A5E');
-  fillPoly(ctx, top1, topGrad, 'rgba(24,28,22,0.9)', 2.4);
-
-  // Top terrace 2 + moss cap
-  const top2: number[][] = outer.map(([px, py]) => [
-    x + (px - x) * 0.52 - radius * 0.08,
-    y + (py - y) * 0.52 - radius * 0.11,
-  ]);
-  fillPoly(ctx, top2, 'rgba(78,122,74,0.5)', 'rgba(30,42,32,0.75)', 2);
-
-  // Highlight edge (lit from top-left)
-  ctx.beginPath();
-  for (let i = 0; i < Math.ceil(sides / 2); i++) {
-    const p = top1[i];
-    if (i === 0) ctx.moveTo(p[0], p[1]);
-    else ctx.lineTo(p[0], p[1]);
+  // A few Atlantis glints deep in the trees: crystal (Vale) / ember (Gloam).
+  for (let i = 0; i < 5; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = Math.sqrt(rnd()) * r * 0.7;
+    ctx.fillStyle = gloam ? 'rgba(255,179,92,0.8)' : 'rgba(57,213,192,0.8)';
+    ctx.fillRect(x + Math.cos(a) * rr - 2.5, y + Math.sin(a) * rr - 2.5, 5, 5);
   }
-  ctx.strokeStyle = 'rgba(235,232,214,0.3)';
-  ctx.lineWidth = 2.6;
-  ctx.stroke();
+  ctx.restore();
+  blockedRim(ctx, ob, gloam ? '#1d150f' : '#12241c');
+}
 
-  // Cracks
+function drawRuin(ctx: CanvasRenderingContext2D, ob: Obstacle): void {
+  const { x, y, radius: r } = ob;
+  const gloam = gloamSide(x, y);
+  blockedBase(ctx, ob, GROUND.ruinDark);
+  ctx.save();
+  clipDisc(ctx, ob);
+  const rnd = mulberry32(ob.seed * 733 + 3);
+  // Fallen Atlantis stonework: dark slate blocks with brass trim, all inside
+  // the disc. Block tops stay dark so the whole footprint reads blocked.
+  const blocks = Math.max(7, Math.floor(r / 9));
+  for (let i = 0; i < blocks; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = Math.sqrt(rnd()) * r * 0.78;
+    const bx = x + Math.cos(a) * rr;
+    const by = y + Math.sin(a) * rr;
+    const bw = r * (0.34 + rnd() * 0.4);
+    const bh = r * (0.2 + rnd() * 0.24);
+    ctx.save();
+    ctx.translate(bx, by);
+    ctx.rotate((rnd() - 0.5) * 1.1);
+    ctx.fillStyle = 'rgba(10,14,16,0.55)';
+    ctx.fillRect(-bw / 2 + 4, -bh / 2 + 6, bw, bh);
+    ctx.fillStyle = rnd() > 0.45 ? GROUND.ruinMid : '#3a464e';
+    ctx.fillRect(-bw / 2, -bh / 2, bw, bh);
+    ctx.strokeStyle = 'rgba(10,14,16,0.8)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(-bw / 2, -bh / 2, bw, bh);
+    // Brass / copper inlay band + rivets.
+    ctx.fillStyle = gloam ? VALE.copper : VALE.brass;
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(-bw / 2 + 3, -2, bw - 6, 4);
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = VALE.brassBright;
+    for (const fx of [-0.36, 0, 0.36]) ctx.fillRect(bw * fx - 2, -2, 4, 4);
+    // Moss / ash cap on the top edge.
+    ctx.fillStyle = gloam ? 'rgba(122,117,110,0.5)' : 'rgba(47,93,70,0.65)';
+    ctx.fillRect(-bw / 2, -bh / 2, bw * (0.4 + rnd() * 0.4), 5);
+    ctx.restore();
+  }
+  // Broken column drums.
   for (let i = 0; i < 4; i++) {
     const a = rnd() * Math.PI * 2;
-    const r0 = radius * (0.1 + rnd() * 0.2);
-    const r1 = radius * (0.48 + rnd() * 0.25);
+    const rr = Math.sqrt(rnd()) * r * 0.72;
+    const cx = x + Math.cos(a) * rr;
+    const cy = y + Math.sin(a) * rr;
+    const cr = r * (0.1 + rnd() * 0.07);
     ctx.beginPath();
-    ctx.moveTo(x + Math.cos(a) * r0, y + Math.sin(a) * r0 - radius * 0.08);
-    ctx.lineTo(x + Math.cos(a + 0.18) * ((r0 + r1) / 2), y + Math.sin(a + 0.18) * ((r0 + r1) / 2) - radius * 0.09);
-    ctx.lineTo(x + Math.cos(a - 0.05) * r1, y + Math.sin(a - 0.05) * r1 - radius * 0.1);
-    ctx.strokeStyle = 'rgba(30,28,24,0.66)';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-  }
-
-  // Moss specks + verdigris / brass flecks (ruin stone)
-  for (let i = 0; i < 6; i++) {
-    const a = rnd() * Math.PI * 2;
-    const rr = radius * (0.3 + rnd() * 0.45);
-    ctx.beginPath();
-    ctx.arc(x + Math.cos(a) * rr, y + Math.sin(a) * rr - radius * 0.1, 2 + rnd() * 3.5, 0, Math.PI * 2);
-    const pick = rnd();
-    ctx.fillStyle = pick > 0.62 ? 'rgba(78,122,74,0.5)' : pick > 0.3 ? 'rgba(79,160,140,0.3)' : 'rgba(201,151,63,0.3)';
+    ctx.arc(cx, cy, cr, 0, Math.PI * 2);
+    ctx.fillStyle = '#525f66';
     ctx.fill();
-  }
-}
-
-function drawCliff(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, sides: number, seed: number): void {
-  drawObstacle(ctx, x, y, radius, sides, seed);
-  const rnd = mulberry32(seed * 733 + 3);
-  // Strata rings to read as a tall mesa; mossy caps on top.
-  for (const k of [0.66, 0.42, 0.24]) {
-    const pts: number[][] = [];
-    for (let i = 0; i < sides; i++) {
-      const a = (i / sides) * Math.PI * 2;
-      const r = radius * k * (0.9 + rnd() * 0.16);
-      pts.push([x + Math.cos(a) * r - radius * 0.06, y + Math.sin(a) * r - radius * 0.08]);
-    }
-    fillPoly(
-      ctx,
-      pts,
-      k > 0.6 ? 'rgba(154,150,134,0.34)' : k > 0.4 ? 'rgba(78,122,74,0.36)' : 'rgba(92,142,88,0.42)',
-      'rgba(26,32,24,0.55)',
-      1.8,
-    );
-  }
-  // Moss drape on the north edge
-  ctx.beginPath();
-  ctx.arc(x, y, radius * 0.9, Math.PI * 1.05, Math.PI * 1.85);
-  ctx.strokeStyle = 'rgba(78,122,74,0.5)';
-  ctx.lineWidth = 7;
-  ctx.lineCap = 'round';
-  ctx.stroke();
-}
-
-// -----------------------------------------------------------------------------
-// Props
-// -----------------------------------------------------------------------------
-
-function drawDeadTree(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, rnd: () => number): void {
-  // Soft ground shadow
-  ctx.beginPath();
-  ctx.ellipse(x + 4 * s, y + 4 * s, 15 * s, 6 * s, 0.25, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(8,18,15,0.35)';
-  ctx.fill();
-  // Pale trunk
-  const lean = (rnd() - 0.5) * 10 * s;
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = T.deadWoodShade;
-  ctx.lineWidth = 5.2 * s;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.quadraticCurveTo(x + lean * 0.4, y - 20 * s, x + lean, y - 44 * s);
-  ctx.stroke();
-  ctx.strokeStyle = T.deadWood;
-  ctx.lineWidth = 3.4 * s;
-  ctx.beginPath();
-  ctx.moveTo(x - 0.6 * s, y - 2 * s);
-  ctx.quadraticCurveTo(x + lean * 0.4 - 0.6 * s, y - 20 * s, x + lean - 0.6 * s, y - 44 * s);
-  ctx.stroke();
-  // Bare branches
-  ctx.lineWidth = 2.2 * s;
-  ctx.strokeStyle = T.deadWood;
-  const branches = 4 + Math.floor(rnd() * 2);
-  for (let i = 0; i < branches; i++) {
-    const t = 0.42 + (i / branches) * 0.52;
-    const bx = x + lean * t;
-    const by = y - 44 * s * t;
-    const dir = i % 2 === 0 ? 1 : -1;
-    const len = (13 + rnd() * 12) * s * (1.1 - t * 0.35);
-    ctx.beginPath();
-    ctx.moveTo(bx, by);
-    ctx.quadraticCurveTo(bx + dir * len * 0.5, by - len * 0.55, bx + dir * len, by - len * 0.95);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(bx + dir * len * 0.52, by - len * 0.6);
-    ctx.lineTo(bx + dir * len * 0.88, by - len * 0.4);
-    ctx.stroke();
-  }
-  // Ash dust at roots
-  ctx.beginPath();
-  ctx.ellipse(x, y + 2 * s, 12 * s, 4.5 * s, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(154,160,143,0.22)';
-  ctx.fill();
-}
-
-function drawRuinStone(ctx: CanvasRenderingContext2D, x: number, y: number, s: number, rnd: () => number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate((rnd() - 0.5) * 0.9);
-  ctx.fillStyle = 'rgba(8,18,15,0.32)';
-  ctx.beginPath();
-  ctx.ellipse(4 * s, 5 * s, 16 * s, 7 * s, 0, 0, Math.PI * 2);
-  ctx.fill();
-  const blocks = 2 + Math.floor(rnd() * 2);
-  for (let i = 0; i < blocks; i++) {
-    const bw = (14 + rnd() * 16) * s;
-    const bh = (7 + rnd() * 7) * s;
-    const bx = -bw / 2 + (i - (blocks - 1) / 2) * 12 * s;
-    const by = -bh - (i === 0 ? 0 : 5 * s) + 4 * s;
-    ctx.fillStyle = T.stoneShadow;
-    ctx.fillRect(bx, by + 2 * s, bw, bh);
-    ctx.fillStyle = T.stone;
-    ctx.fillRect(bx, by, bw, bh - 2 * s);
-    // moss cap
-    ctx.fillStyle = T.mossCap;
-    ctx.fillRect(bx + 1, by, bw * (0.45 + rnd() * 0.3), 2.4 * s);
-  }
-  // tiny brass edge glint on some ruins
-  if (rnd() > 0.55) {
-    ctx.fillStyle = T.brass;
-    ctx.fillRect(-2 * s, -12 * s, 4 * s, 2.4 * s);
-  }
-  ctx.restore();
-}
-
-// Brass tide-gate: two pylons with an arch lintel, verdigris bands, coral lamps.
-function drawTideGate(ctx: CanvasRenderingContext2D, x: number, y: number, ang: number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(ang);
-  const span = 92;
-  // Ground shadow
-  ctx.fillStyle = 'rgba(8,18,15,0.4)';
-  ctx.beginPath();
-  ctx.ellipse(0, 14, span + 26, 26, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // Lintel beam
-  const beam = ctx.createLinearGradient(0, -34, 0, -12);
-  beam.addColorStop(0, T.brassBright);
-  beam.addColorStop(0.5, T.brass);
-  beam.addColorStop(1, '#8E682A');
-  ctx.fillStyle = beam;
-  ctx.strokeStyle = T.ink;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.roundRect(-span, -30, span * 2, 16, 6);
-  ctx.fill();
-  ctx.stroke();
-  // Verdigris trim on the lintel
-  ctx.fillStyle = T.verdigris;
-  ctx.fillRect(-span + 10, -18, span * 2 - 20, 4);
-  // Pylons
-  for (const side of [-1, 1]) {
-    const px = side * span;
-    const g = ctx.createLinearGradient(px - 16, 0, px + 16, 0);
-    g.addColorStop(0, '#8E682A');
-    g.addColorStop(0.45, T.brassBright);
-    g.addColorStop(1, T.brass);
-    ctx.fillStyle = g;
-    ctx.strokeStyle = T.ink;
+    ctx.strokeStyle = 'rgba(10,14,16,0.85)';
     ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(px - 15, -34, 30, 62, 6);
-    ctx.fill();
     ctx.stroke();
-    // verdigris band
-    ctx.fillStyle = T.verdigris;
-    ctx.fillRect(px - 12, 2, 24, 7);
-    // brass cap
-    ctx.fillStyle = T.brassBright;
     ctx.beginPath();
-    ctx.moveTo(px - 19, -34);
-    ctx.lineTo(px, -50);
-    ctx.lineTo(px + 19, -34);
-    ctx.closePath();
-    ctx.fill();
+    ctx.arc(cx, cy, cr * 0.55, 0, Math.PI * 2);
+    ctx.strokeStyle = gloam ? 'rgba(154,90,52,0.9)' : 'rgba(176,138,62,0.9)';
+    ctx.lineWidth = 3;
     ctx.stroke();
-    // coral lamp
-    ctx.save();
-    ctx.shadowColor = T.coral;
-    ctx.shadowBlur = 14;
-    ctx.fillStyle = T.coral;
+  }
+  ctx.restore();
+  blockedRim(ctx, ob, '#1c2329');
+}
+
+function drawCrystal(ctx: CanvasRenderingContext2D, ob: Obstacle): void {
+  const { x, y, radius: r } = ob;
+  const gloam = gloamSide(x, y);
+  blockedBase(ctx, ob, gloam ? GROUND.charDark : GROUND.crystalBase);
+  ctx.save();
+  clipDisc(ctx, ob);
+  const rnd = mulberry32(ob.seed * 613 + 11);
+  // Dark rock bed the shards grow from.
+  for (let i = 0; i < 9; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = Math.sqrt(rnd()) * r * 0.8;
     ctx.beginPath();
-    ctx.arc(px, -44, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    ctx.beginPath();
-    ctx.arc(px, -44, 2.2, 0, Math.PI * 2);
-    ctx.fillStyle = '#FFD2B8';
+    ctx.arc(x + Math.cos(a) * rr, y + Math.sin(a) * rr, r * (0.16 + rnd() * 0.16), 0, Math.PI * 2);
+    ctx.fillStyle = gloam ? '#33231b' : '#123f3d';
     ctx.fill();
   }
-  // Hanging coral centre charm
-  ctx.strokeStyle = T.brass;
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(0, -14);
-  ctx.lineTo(0, -2);
-  ctx.stroke();
+  // Shards: tall dark-based crystals with one bright facet. Kept well inside
+  // the disc so the rim, not a shard tip, defines the blocked edge.
+  const shards = Math.max(8, Math.floor(r / 8));
+  for (let i = 0; i < shards; i++) {
+    const a = rnd() * Math.PI * 2;
+    const rr = Math.sqrt(rnd()) * r * 0.66;
+    const bx = x + Math.cos(a) * rr;
+    const by = y + Math.sin(a) * rr;
+    const hgt = r * (0.42 + rnd() * 0.5);
+    const wid = hgt * (0.3 + rnd() * 0.14);
+    const lean = (rnd() - 0.5) * 0.5;
+    const tipX = bx + Math.sin(lean) * hgt;
+    const tipY = by - Math.cos(lean) * hgt * 0.72;
+    const dark = gloam ? '#7a2d18' : VALE.crystalDeep;
+    const bright = gloam ? VALE.emberOrange : VALE.crystal;
+    ctx.beginPath();
+    ctx.moveTo(bx - wid / 2, by + wid * 0.3);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(bx + wid / 2, by + wid * 0.3);
+    ctx.closePath();
+    ctx.fillStyle = dark;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(8,20,20,0.85)';
+    ctx.lineWidth = 2.5;
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+    // Bright facet (left half).
+    ctx.beginPath();
+    ctx.moveTo(bx - wid / 2, by + wid * 0.3);
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(bx, by + wid * 0.18);
+    ctx.closePath();
+    ctx.fillStyle = bright;
+    ctx.globalAlpha = 0.75;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(242,234,216,0.85)';
+    ctx.fillRect(tipX - 2, tipY - 2, 4, 4);
+  }
+  ctx.restore();
+  blockedRim(ctx, ob, gloam ? '#1d110b' : '#08282a');
+}
+
+function drawMesa(ctx: CanvasRenderingContext2D, ob: Obstacle, tall: boolean): void {
+  const { x, y, radius: r } = ob;
+  const gloam = gloamSide(x, y);
+  blockedBase(ctx, ob, GROUND.mesaDark);
   ctx.save();
-  ctx.shadowColor = T.coral;
-  ctx.shadowBlur = 10;
-  ctx.fillStyle = T.coral;
+  clipDisc(ctx, ob);
+  const rnd = mulberry32(ob.seed * 419 + 5);
+  // Stepped Atlantis terraces: concentric dark rings stepping up to a dark
+  // cap. Every ring stays dark — a cliff top is not walkable ground.
+  const rings: Array<[number, string]> = tall
+    ? [[0.86, '#39434a'], [0.68, '#414d54'], [0.5, '#39434a'], [0.34, gloam ? '#3d2b1e' : '#274a33']]
+    : [[0.82, '#39434a'], [0.58, '#414d54'], [0.36, gloam ? '#3d2b1e' : '#274a33']];
+  for (const [k, col] of rings) {
+    ctx.beginPath();
+    ctx.arc(x - r * 0.04, y - r * 0.05, r * k, 0, Math.PI * 2);
+    ctx.fillStyle = col;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(10,14,16,0.7)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    // Brass rivet ring on each terrace edge.
+    const rivets = Math.max(8, Math.floor(r * k / 9));
+    ctx.fillStyle = 'rgba(230,197,106,0.8)';
+    for (let i = 0; i < rivets; i++) {
+      const a = (i / rivets) * Math.PI * 2 + k * 3;
+      ctx.fillRect(x - r * 0.04 + Math.cos(a) * r * k - 2, y - r * 0.05 + Math.sin(a) * r * k - 2, 4, 4);
+    }
+  }
+  // Strata ticks + a crystal/ember inlay arc on the cap.
+  for (let i = 0; i < 10; i++) {
+    const a = rnd() * Math.PI * 2;
+    ctx.beginPath();
+    ctx.moveTo(x + Math.cos(a) * r * 0.55, y + Math.sin(a) * r * 0.55);
+    ctx.lineTo(x + Math.cos(a) * r * 0.8, y + Math.sin(a) * r * 0.8);
+    ctx.strokeStyle = 'rgba(10,14,16,0.5)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
   ctx.beginPath();
-  ctx.moveTo(0, 8);
-  ctx.lineTo(8, -2);
-  ctx.lineTo(0, -8);
-  ctx.lineTo(-8, -2);
-  ctx.closePath();
-  ctx.fill();
+  ctx.arc(x - r * 0.04, y - r * 0.05, r * 0.2, 0, Math.PI * 2);
+  ctx.strokeStyle = gloam ? 'rgba(224,106,44,0.85)' : 'rgba(57,213,192,0.85)';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([14, 10]);
+  ctx.stroke();
+  ctx.setLineDash([]);
   ctx.restore();
-  ctx.restore();
+  blockedRim(ctx, ob, '#171e23');
+}
+
+function drawObstacle(ctx: CanvasRenderingContext2D, ob: Obstacle): void {
+  if (ob.type === 'water') return drawWater(ctx, ob);
+  if (ob.type === 'cliff') return drawMesa(ctx, ob, true);
+  // Rocks become one of the four dark blocked families, by seed.
+  switch (ob.seed % 4) {
+    case 0: return drawForest(ctx, ob);
+    case 1: return drawRuin(ctx, ob);
+    case 2: return drawCrystal(ctx, ob);
+    default: return drawMesa(ctx, ob, false);
+  }
 }
 
 // -----------------------------------------------------------------------------
-// Ashen Vale: ember cracks + ash
+// Causeway (Riftmere central crossing): plank deck + brass rails, drawn over
+// the lane only inside the true gap between the lake chains / gate cliffs.
 // -----------------------------------------------------------------------------
 
-function drawEmberCracks(ctx: CanvasRenderingContext2D, cx: number, cy: number, rnd: () => number): void {
-  // Warm ground halo in the centre
-  halo(ctx, cx, cy, 560, 'rgba(224,106,44,0.13)');
-  halo(ctx, cx, cy, 300, 'rgba(255,179,92,0.10)');
-  const draws: Array<{ pts: number[][]; w: number }> = [];
-  const makeCrack = (x: number, y: number, ang: number, len: number, width: number, depth: number): void => {
-    const pts: number[][] = [[x, y]];
-    const steps = 5 + Math.floor(rnd() * 4);
-    let a = ang;
-    let px = x;
-    let py = y;
-    for (let i = 0; i < steps; i++) {
-      a += (rnd() - 0.5) * 0.75;
-      const step = (len / steps) * (0.7 + rnd() * 0.6);
-      px += Math.cos(a) * step;
-      py += Math.sin(a) * step;
-      pts.push([px, py]);
-      if (depth > 0 && rnd() > 0.55) {
-        makeCrack(px, py, a + (rnd() > 0.5 ? 1 : -1) * (0.6 + rnd() * 0.5), len * 0.42, width * 0.62, depth - 1);
-      }
-    }
-    draws.push({ pts, w: width });
-  };
-  const arms = 9;
-  for (let i = 0; i < arms; i++) {
-    const a = (i / arms) * Math.PI * 2 + (rnd() - 0.5) * 0.4;
-    const startR = 58 + rnd() * 26;
-    makeCrack(cx + Math.cos(a) * startR, cy + Math.sin(a) * startR, a, 190 + rnd() * 230, 1, 2);
+function drawCauseway(ctx: CanvasRenderingContext2D): void {
+  const a = [1445, 1255];
+  const b = [1755, 945];
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len = Math.hypot(dx, dy);
+  const ux = dx / len;
+  const uy = dy / len;
+  const half = 58;
+  ctx.lineCap = 'round';
+  // Deck shadow + pale plank body (light = walkable, same value as lanes).
+  ctx.beginPath();
+  ctx.moveTo(a[0] + 8, a[1] + 12);
+  ctx.lineTo(b[0] + 8, b[1] + 12);
+  ctx.strokeStyle = 'rgba(10,32,36,0.45)';
+  ctx.lineWidth = half * 2 + 10;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(a[0], a[1]);
+  ctx.lineTo(b[0], b[1]);
+  ctx.strokeStyle = '#d9c9a3';
+  ctx.lineWidth = half * 2;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(a[0], a[1]);
+  ctx.lineTo(b[0], b[1]);
+  ctx.strokeStyle = GROUND.laneCentre;
+  ctx.lineWidth = half * 1.15;
+  ctx.stroke();
+  // Planks across the deck.
+  ctx.strokeStyle = 'rgba(122,84,48,0.55)';
+  ctx.lineWidth = 4;
+  for (let d = 24; d < len - 12; d += 34) {
+    const cx = a[0] + ux * d;
+    const cy = a[1] + uy * d;
+    ctx.beginPath();
+    ctx.moveTo(cx + uy * (half - 8), cy - ux * (half - 8));
+    ctx.lineTo(cx - uy * (half - 8), cy + ux * (half - 8));
+    ctx.stroke();
   }
-  // Draw order: dark fissure, warm glow, hot core, pale hot dashes
-  for (const d of draws) {
-    smoothOpen(ctx, d.pts);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(20,26,22,0.85)';
+  // Brass rails both sides, with posts and crystal lamps. Rails sit at the
+  // deck edge, inside the true gap — they mark the crossing's width honestly.
+  for (const side of [-1, 1]) {
+    const ox = -uy * side * (half - 4);
+    const oy = ux * side * (half - 4);
+    ctx.beginPath();
+    ctx.moveTo(a[0] + ox, a[1] + oy);
+    ctx.lineTo(b[0] + ox, b[1] + oy);
+    ctx.strokeStyle = VALE.brass;
     ctx.lineWidth = 7;
     ctx.stroke();
-  }
-  ctx.save();
-  for (const d of draws) {
-    smoothOpen(ctx, d.pts);
-    ctx.strokeStyle = 'rgba(224,106,44,0.4)';
-    ctx.lineWidth = 11;
-    ctx.stroke();
-  }
-  ctx.restore();
-  for (const d of draws) {
-    smoothOpen(ctx, d.pts);
-    ctx.strokeStyle = 'rgba(255,150,70,0.85)';
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
-    ctx.setLineDash([16, 22]);
-    ctx.strokeStyle = T.emberPale;
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-    ctx.setLineDash([]);
-  }
-  // A few embers drifting out of the cracks
-  for (let i = 0; i < 26; i++) {
-    const a = rnd() * Math.PI * 2;
-    const rr = 70 + rnd() * 360;
-    const ex = cx + Math.cos(a) * rr;
-    const ey = cy + Math.sin(a) * rr * 0.9;
-    ctx.save();
-    ctx.shadowColor = 'rgba(255,150,70,0.8)';
-    ctx.shadowBlur = 8;
-    ctx.fillStyle = rnd() > 0.5 ? 'rgba(255,179,92,0.75)' : 'rgba(255,224,168,0.7)';
     ctx.beginPath();
-    ctx.arc(ex, ey, 1.4 + rnd() * 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.moveTo(a[0] + ox, a[1] + oy);
+    ctx.lineTo(b[0] + ox, b[1] + oy);
+    ctx.strokeStyle = VALE.brassBright;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    for (let d = 30; d < len; d += 76) {
+      const px = a[0] + ux * d + ox;
+      const py = a[1] + uy * d + oy;
+      ctx.beginPath();
+      ctx.arc(px, py, 7, 0, Math.PI * 2);
+      ctx.fillStyle = VALE.copper;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(20,16,10,0.8)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(px, py, 3, 0, Math.PI * 2);
+      ctx.fillStyle = VALE.crystal;
+      ctx.fill();
+    }
   }
-}
-
-// -----------------------------------------------------------------------------
-// The Riftmere: ley rift through the lakes
-// -----------------------------------------------------------------------------
-
-const RIFT_CHAIN: number[][] = [
-  [740, 470],
-  [840, 548],
-  [966, 650],
-  [1090, 738],
-  [1240, 852],
-  [1390, 962],
-  [1600, 1100],
-  [1810, 1238],
-  [1960, 1348],
-  [2110, 1462],
-  [2234, 1550],
-  [2360, 1640],
-  [2460, 1730],
-];
-
-function riftStroke(ctx: CanvasRenderingContext2D, pts: number[][], col: string, w: number, blur = 0): void {
-  ctx.save();
-  if (blur > 0) {
-    ctx.shadowColor = col;
-    ctx.shadowBlur = blur;
-  }
-  smoothOpen(ctx, pts);
-  ctx.strokeStyle = col;
-  ctx.lineWidth = w;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
+  // Centre ley inlay, continuing the main lane marking across the deck.
+  ctx.beginPath();
+  ctx.moveTo(a[0], a[1]);
+  ctx.lineTo(b[0], b[1]);
+  ctx.setLineDash([30, 26]);
+  ctx.strokeStyle = 'rgba(176,138,62,0.85)';
+  ctx.lineWidth = 5;
   ctx.stroke();
-  ctx.restore();
+  ctx.setLineDash([]);
 }
 
-// Second pass drawn AFTER the lakes so the violet glow reads across the water.
-function drawLeyRiftCore(ctx: CanvasRenderingContext2D): void {
-  riftStroke(ctx, RIFT_CHAIN, 'rgba(155,109,255,0.20)', 34);
-  riftStroke(ctx, RIFT_CHAIN, 'rgba(155,109,255,0.34)', 15);
-  riftStroke(ctx, RIFT_CHAIN, 'rgba(217,198,255,0.78)', 6, 14);
-  ctx.save();
-  ctx.globalAlpha = 0.9;
-  riftStroke(ctx, RIFT_CHAIN, '#F1EAFF', 2.2);
-  ctx.restore();
-}
+// -----------------------------------------------------------------------------
+// Flush centrepieces: ember seams (Ashen) / ley line through the lakes
+// (Riftmere). Thin glowing inlay only — no dark fissure that reads as a wall.
+// -----------------------------------------------------------------------------
 
-function drawLeyRift(ctx: CanvasRenderingContext2D, rnd: () => number): void {
-  // The rift follows the lake chains: top-left chain, crossing gap, bottom-right chain.
-  const chain = RIFT_CHAIN;
-  const stroke = (pts: number[][], col: string, w: number, blur = 0): void => {
-    ctx.save();
-    if (blur > 0) {
-      ctx.shadowColor = col;
-      ctx.shadowBlur = blur;
+function drawEmberSeams(ctx: CanvasRenderingContext2D, rnd: () => number): void {
+  const cx = W / 2;
+  const cy = H / 2;
+  halo(ctx, cx, cy, 520, 'rgba(224,106,44,0.12)');
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + (rnd() - 0.5) * 0.4;
+    const pts: number[][] = [[cx + Math.cos(a) * 70, cy + Math.sin(a) * 70]];
+    let ang = a;
+    let px = pts[0][0];
+    let py = pts[0][1];
+    const steps = 5 + Math.floor(rnd() * 3);
+    for (let k = 0; k < steps; k++) {
+      ang += (rnd() - 0.5) * 0.55;
+      const step = 52 + rnd() * 46;
+      px += Math.cos(ang) * step;
+      py += Math.sin(ang) * step;
+      pts.push([px, py]);
     }
     smoothOpen(ctx, pts);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(224,106,44,0.4)';
+    ctx.lineWidth = 9;
+    ctx.stroke();
+    smoothOpen(ctx, pts);
+    ctx.strokeStyle = 'rgba(255,179,92,0.9)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  // Brass ring where the seams meet the rich centre node bed.
+  ctx.beginPath();
+  ctx.arc(cx, cy, 128, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(176,138,62,0.55)';
+  ctx.lineWidth = 5;
+  ctx.setLineDash([34, 22]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+const RIFT_CHAIN: number[][] = [
+  [740, 470], [840, 548], [966, 650], [1090, 738], [1240, 852], [1390, 962],
+  [1600, 1100], [1810, 1238], [1960, 1348], [2110, 1462], [2234, 1550],
+  [2360, 1640], [2460, 1730],
+];
+
+function drawLeyLine(ctx: CanvasRenderingContext2D): void {
+  // Crystal ley glow running through the lake chain. Drawn before the water
+  // discs' detail pass and before the causeway, so the deck covers it at the
+  // crossing — the crossing itself stays clean, light and obviously walkable.
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const [col, w] of [['rgba(57,213,192,0.16)', 40], ['rgba(57,213,192,0.3)', 18], ['rgba(111,216,210,0.75)', 6]] as Array<[string, number]>) {
+    smoothOpen(ctx, RIFT_CHAIN);
     ctx.strokeStyle = col;
     ctx.lineWidth = w;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
     ctx.stroke();
-    ctx.restore();
-  };
-  // Soft violet bloom
-  halo(ctx, 1600, 1100, 460, 'rgba(155,109,255,0.10)');
-  stroke(chain, 'rgba(155,109,255,0.10)', 66);
-  stroke(chain, 'rgba(155,109,255,0.22)', 34);
-  stroke(chain, 'rgba(155,109,255,0.45)', 16);
-  stroke(chain, 'rgba(217,198,255,0.85)', 6, 14);
-  stroke(chain, '#F1EAFF', 2);
-  // Jagged side crackles branching off the rift
-  const branches: number[][][] = [];
-  for (let i = 1; i < chain.length - 1; i++) {
-    const [bx, by] = chain[i];
-    for (const side of [-1, 1]) {
-      if (rnd() > 0.72) continue;
-      const pts: number[][] = [[bx, by]];
-      let a = Math.atan2(chain[i + 1][1] - chain[i - 1][1], chain[i + 1][0] - chain[i - 1][0]) + side * (Math.PI / 2);
-      let px = bx;
-      let py = by;
-      const steps = 3 + Math.floor(rnd() * 3);
-      for (let k = 0; k < steps; k++) {
-        a += (rnd() - 0.5) * 0.9;
-        const step = 18 + rnd() * 34;
-        px += Math.cos(a) * step;
-        py += Math.sin(a) * step;
-        pts.push([px, py]);
-      }
-      branches.push(pts);
-    }
   }
-  for (const b of branches) {
-    stroke(b, 'rgba(155,109,255,0.35)', 7, 8);
-    stroke(b, 'rgba(217,198,255,0.8)', 2.2, 6);
-    const tip = b[b.length - 1];
-    ctx.save();
-    ctx.shadowColor = T.leyHalo;
-    ctx.shadowBlur = 10;
-    ctx.fillStyle = 'rgba(241,234,255,0.9)';
+  smoothOpen(ctx, RIFT_CHAIN);
+  ctx.strokeStyle = 'rgba(242,234,216,0.9)';
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+}
+
+// -----------------------------------------------------------------------------
+// Base pads + node beds: light paved discs (walkable/buildable), brass rings,
+// radial spokes. A small dark disc under the node sprite / core footprint so
+// the occupied centre reads occupied and the sprite pops off the pale bed.
+// -----------------------------------------------------------------------------
+
+function drawBasePad(ctx: CanvasRenderingContext2D, x: number, y: number, teamCol: string): void {
+  ctx.beginPath();
+  ctx.arc(x, y, 208, 0, Math.PI * 2);
+  ctx.fillStyle = GROUND.pad;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(70,84,90,0.55)';
+  ctx.lineWidth = 6;
+  ctx.stroke();
+  for (const [r, col, w] of [[188, 'rgba(176,138,62,0.8)', 5], [150, 'rgba(70,84,90,0.3)', 3]] as Array<[number, string, number]>) {
     ctx.beginPath();
-    ctx.arc(tip[0], tip[1], 2.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = w;
+    ctx.stroke();
   }
-  // Ley motes rising along the rift
-  for (let i = 0; i < 40; i++) {
-    const idx = Math.floor(rnd() * (chain.length - 1));
-    const f = rnd();
-    const mx = chain[idx][0] + (chain[idx + 1][0] - chain[idx][0]) * f + (rnd() - 0.5) * 54;
-    const my = chain[idx][1] + (chain[idx + 1][1] - chain[idx][1]) * f + (rnd() - 0.5) * 54;
-    ctx.save();
-    ctx.shadowColor = T.ley;
-    ctx.shadowBlur = 9;
-    ctx.fillStyle = rnd() > 0.5 ? 'rgba(217,198,255,0.85)' : 'rgba(155,109,255,0.75)';
+  // Team ring + radial spokes (flush Atlantis paving).
+  ctx.beginPath();
+  ctx.arc(x, y, 168, 0, Math.PI * 2);
+  ctx.strokeStyle = teamCol;
+  ctx.globalAlpha = 0.75;
+  ctx.lineWidth = 9;
+  ctx.setLineDash([52, 30]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = 'rgba(176,138,62,0.45)';
+  ctx.lineWidth = 4;
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
     ctx.beginPath();
-    ctx.arc(mx, my, 1.4 + rnd() * 2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.moveTo(x + Math.cos(a) * 92, y + Math.sin(a) * 92);
+    ctx.lineTo(x + Math.cos(a) * 184, y + Math.sin(a) * 184);
+    ctx.stroke();
   }
+  // Dark plinth under the core building footprint.
+  ctx.beginPath();
+  ctx.arc(x, y, 86, 0, Math.PI * 2);
+  ctx.fillStyle = '#3a464e';
+  ctx.fill();
+  ctx.strokeStyle = VALE.brass;
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(x, y, 68, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(230,197,106,0.6)';
+  ctx.lineWidth = 3;
+  ctx.setLineDash([18, 12]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawNodeBed(ctx: CanvasRenderingContext2D, n: MapData['nodes'][number]): void {
+  const bedR = n.radius + 42;
+  const accent = n.type === 'mass' ? VALE.brass : VALE.crystalDeep;
+  // Light bed disc: clear, walkable ground around the node.
+  ctx.beginPath();
+  ctx.arc(n.x, n.y, bedR, 0, Math.PI * 2);
+  ctx.fillStyle = GROUND.bed;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(70,84,90,0.5)';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(n.x, n.y, bedR - 12, 0, Math.PI * 2);
+  ctx.strokeStyle = accent;
+  ctx.globalAlpha = 0.8;
+  ctx.lineWidth = 4;
+  ctx.setLineDash([26, 16]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+  // Radial spokes + rivets.
+  ctx.strokeStyle = 'rgba(176,138,62,0.5)';
+  ctx.lineWidth = 3.5;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + 0.39;
+    ctx.beginPath();
+    ctx.moveTo(n.x + Math.cos(a) * (n.radius + 8), n.y + Math.sin(a) * (n.radius + 8));
+    ctx.lineTo(n.x + Math.cos(a) * (bedR - 16), n.y + Math.sin(a) * (bedR - 16));
+    ctx.stroke();
+  }
+  // Dark socket under the node sprite itself.
+  ctx.beginPath();
+  ctx.arc(n.x, n.y, n.radius + 4, 0, Math.PI * 2);
+  ctx.fillStyle = n.type === 'mass' ? '#4a3a1e' : '#0e3a3c';
+  ctx.fill();
+  ctx.strokeStyle = n.type === 'mass' ? VALE.valeGold : VALE.crystal;
+  ctx.lineWidth = 4;
+  ctx.stroke();
 }
 
 // -----------------------------------------------------------------------------
@@ -694,558 +778,165 @@ export function drawTerrain(map: MapData): HTMLCanvasElement {
   if (!ctx) throw new Error('Canvas 2D is not available');
   const isRift = map.id === 'rift-narrows';
   const rnd = mulberry32(isRift ? 20261224 : 20261223);
+  const lanes = lanesFor(map);
 
-  // 1. Base ground: deep moss green with a diagonal tone shift.
-  const bg = ctx.createLinearGradient(0, 0, W, H);
-  if (isRift) {
-    bg.addColorStop(0, '#2C4B40');
-    bg.addColorStop(0.35, T.moss);
-    bg.addColorStop(0.7, '#2A4636');
-    bg.addColorStop(1, '#223A2C');
-  } else {
-    bg.addColorStop(0, '#33513F');
-    bg.addColorStop(0.35, T.moss);
-    bg.addColorStop(0.7, '#294434');
-    bg.addColorStop(1, '#1F3529');
-  }
+  // 1. Open ground: LIGHT everywhere it is walkable. Vale moss-parchment in
+  //    the south-west shading through parchment centre to light ash-rust
+  //    Gloam ground in the north-east — zone colour changes, value does not.
+  const bg = ctx.createLinearGradient(0, H, W, 0);
+  bg.addColorStop(0, GROUND.valeLight);
+  bg.addColorStop(0.38, GROUND.valeMid);
+  bg.addColorStop(0.55, GROUND.centre);
+  bg.addColorStop(0.75, GROUND.gloamMid);
+  bg.addColorStop(1, GROUND.gloamLight);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // 2. Large soft colour zones (moss light / dark, ash grey)
-  const zoneColors = isRift
-    ? [
-        'rgba(58,92,68,0.30)',
-        'rgba(36,60,46,0.32)',
-        'rgba(31,111,120,0.12)',
-        'rgba(122,117,110,0.10)',
-        'rgba(58,92,68,0.22)',
-        'rgba(36,60,46,0.24)',
-      ]
-    : [
-        'rgba(122,117,110,0.20)',
-        'rgba(58,92,68,0.30)',
-        'rgba(36,60,46,0.30)',
-        'rgba(154,160,143,0.13)',
-        'rgba(58,92,68,0.20)',
-        'rgba(38,58,44,0.26)',
-      ];
-  for (let i = 0; i < 26; i++) {
+  // Large soft zone washes — light tints only, never dark patches that could
+  // be mistaken for blocked ground.
+  const washes = [
+    'rgba(74,124,92,0.16)', 'rgba(232,220,192,0.2)', 'rgba(57,213,192,0.07)',
+    'rgba(194,178,128,0.18)', 'rgba(224,106,44,0.07)', 'rgba(201,194,168,0.2)',
+  ];
+  for (let i = 0; i < 30; i++) {
+    halo(ctx, rnd() * W, rnd() * H, 260 + rnd() * 460, washes[Math.floor(rnd() * washes.length)]);
+  }
+
+  // 2. Flush stone-tile joints + brass rivets: Atlantis paving under the
+  //    moss, faint enough to stay ground texture, never a barrier.
+  ctx.strokeStyle = 'rgba(70,84,90,0.1)';
+  ctx.lineWidth = 2;
+  for (let x = 200; x < W; x += 200) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 200; y < H; y += 200) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(176,138,62,0.35)';
+  for (let x = 200; x < W; x += 200) {
+    for (let y = 200; y < H; y += 200) ctx.fillRect(x - 3, y - 3, 6, 6);
+  }
+
+  // 3. 64-bit dither speckle: chunky square pixels, low alpha, flush.
+  for (let i = 0; i < 6500; i++) {
     const x = rnd() * W;
     const y = rnd() * H;
-    const r = 230 + rnd() * 430;
-    const col = zoneColors[Math.floor(rnd() * zoneColors.length)];
-    halo(ctx, x, y, r, col);
+    const s = 3 + Math.floor(rnd() * 3) * 2;
+    ctx.globalAlpha = 0.05 + rnd() * 0.08;
+    ctx.fillStyle = rnd() > 0.5 ? '#f2ead8' : (gloamSide(x, y) ? '#8a4a2b' : '#2f5d46');
+    ctx.fillRect(x, y, s, s);
   }
+  ctx.globalAlpha = 1;
 
-  // Darker low basin near the edges (storybook map vignette)
-  const edgeShade = ctx.createRadialGradient(W * 0.5, H * 0.52, H * 0.3, W * 0.5, H * 0.52, W * 0.72);
-  edgeShade.addColorStop(0, 'rgba(0,0,0,0)');
-  edgeShade.addColorStop(0.72, 'rgba(8,18,14,0.24)');
-  edgeShade.addColorStop(1, 'rgba(6,14,11,0.58)');
-  ctx.fillStyle = edgeShade;
-  ctx.fillRect(0, 0, W, H);
+  // 4. Lanes (under obstacles, so blocked discs visibly interrupt them).
+  lanes.forEach((lane, i) => drawLane(ctx, lane, 7100 + i * 131));
 
-  // 3. Topographic hills (contour line sets, low contrast)
-  const hills: [number, number, number, number][] = isRift
-    ? [
-        [360, 300, 240, 170],
-        [2840, 1900, 250, 180],
-        [2300, 760, 200, 150],
-        [880, 1500, 210, 160],
-        [1780, 1620, 230, 160],
-        [1460, 250, 210, 150],
-        [1640, 1960, 200, 140],
-        [760, 480, 180, 140],
-      ]
-    : [
-        [430, 280, 230, 170],
-        [2700, 1840, 260, 190],
-        [2230, 640, 190, 150],
-        [900, 1250, 200, 160],
-        [1700, 1480, 220, 160],
-        [1050, 450, 170, 140],
-        [2450, 1500, 180, 130],
-        [1620, 330, 210, 150],
-      ];
-  for (const [hx, hy, rx, ry] of hills) {
-    for (let ring = 4; ring >= 1; ring--) {
-      const s = ring / 4;
-      const pts = blobPoints(hx, hy, rx * s, ry * s, mulberry32(hx * 13 + hy + ring * 31), 11, 0.16);
-      smoothClosed(ctx, pts);
-      ctx.fillStyle = ring === 4 ? 'rgba(36,60,46,0.22)' : ring === 2 ? 'rgba(58,92,68,0.14)' : 'rgba(0,0,0,0)';
-      ctx.fill();
-      ctx.strokeStyle = ring === 4 ? 'rgba(216,239,230,0.07)' : 'rgba(216,239,230,0.045)';
-      ctx.lineWidth = ring === 4 ? 2.6 : 1.8;
-      ctx.stroke();
-    }
-  }
+  // 5. Centrepiece inlay (flush). Ashen ember seams go under the node beds;
+  //    the Riftmere ley line is drawn over the lakes in step 9 instead.
+  if (!isRift) drawEmberSeams(ctx, rnd);
 
-  // 4. Ground wash: ash drift (Ashen Vale) / wide shallow (Riftmere).
-  const washPts: number[][] = [
-    [-80, 120],
-    [360, 420],
-    [760, 690],
-    [1210, 960],
-    [1650, 1165],
-    [2110, 1290],
-    [2620, 1570],
-    [3280, 1900],
-  ];
-  const strokeWash = (offset: number, width: number, color: string, dash: number[] = []): void => {
-    const pts = washPts.map(([x, y], i) => {
-      const a = washPts[Math.max(0, i - 1)];
-      const b = washPts[Math.min(washPts.length - 1, i + 1)];
-      const dx = b[0] - a[0];
-      const dy = b[1] - a[1];
-      const l = Math.hypot(dx, dy) || 1;
-      return [x + (-dy / l) * offset, y + (dx / l) * offset];
-    });
-    smoothOpen(ctx, pts);
-    ctx.setLineDash(dash);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.stroke();
-    ctx.setLineDash([]);
-  };
-  if (isRift) {
-    strokeWash(0, 170, 'rgba(63,163,160,0.12)');
-    strokeWash(0, 104, 'rgba(63,163,160,0.08)');
-    strokeWash(0, 52, 'rgba(216,239,230,0.05)');
-    strokeWash(0, 4, 'rgba(216,239,230,0.09)', [34, 28]);
-  } else {
-    strokeWash(0, 190, 'rgba(122,117,110,0.34)');
-    strokeWash(0, 130, 'rgba(154,160,143,0.26)');
-    strokeWash(0, 70, 'rgba(180,178,160,0.16)');
-    strokeWash(-47, 3, 'rgba(216,213,200,0.12)');
-    strokeWash(46, 2.5, 'rgba(216,213,200,0.09)');
-    strokeWash(0, 4, 'rgba(235,232,214,0.11)', [34, 28]);
-    strokeWash(-21, 2, 'rgba(20,34,26,0.22)');
-    strokeWash(22, 2.5, 'rgba(20,34,26,0.2)');
-  }
-
-  // Wash pebbles
-  for (let i = 0; i < 240; i++) {
-    const idx = Math.floor(rnd() * (washPts.length - 1));
-    const f = rnd();
-    const x = washPts[idx][0] + (washPts[idx + 1][0] - washPts[idx][0]) * f + (rnd() - 0.5) * 115;
-    const y = washPts[idx][1] + (washPts[idx + 1][1] - washPts[idx][1]) * f + (rnd() - 0.5) * 115;
-    const r = 1.5 + rnd() * 4;
-    ctx.beginPath();
-    ctx.ellipse(x, y, r * 1.4, r, rnd() * 3, 0, Math.PI * 2);
-    ctx.fillStyle = rnd() > 0.45 ? 'rgba(180,178,160,0.15)' : 'rgba(14,26,20,0.25)';
-    ctx.fill();
-  }
-
-  // 5. Worn trails (stone/sand, low contrast)
-  const drawTrail = (pts: number[][], width: number, alpha: number): void => {
-    smoothOpen(ctx, pts);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = isRift ? `rgba(170,170,140,${alpha})` : `rgba(196,178,140,${alpha})`;
-    ctx.lineWidth = width;
-    ctx.stroke();
-    ctx.setLineDash([28, 22]);
-    ctx.strokeStyle = `rgba(226,214,180,${alpha * 0.8})`;
-    ctx.lineWidth = Math.max(2, width * 0.16);
-    ctx.stroke();
-    ctx.setLineDash([5, 15]);
-    ctx.strokeStyle = 'rgba(14,26,20,0.26)';
-    ctx.lineWidth = Math.max(3, width * 0.2);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  };
-
-  const mainTrail: number[][] = [
-    [505, 1750],
-    [760, 1510],
-    [1040, 1300],
-    [1320, 1170],
-    [1600, 1110],
-    [1880, 950],
-    [2140, 760],
-    [2440, 610],
-    [2695, 450],
-  ];
-  if (!isRift) {
-    drawTrail(mainTrail, 36, 0.075);
-    drawTrail(mirrorPts(mainTrail), 36, 0.075);
-  }
-
-  const flankA: number[][] = [
-    [650, 1600],
-    [850, 1360],
-    [1020, 1150],
-    [1160, 920],
-    [1250, 720],
-    [1180, 520],
-    [1320, 440],
-  ];
-  if (!isRift) {
-    drawTrail(flankA, 24, 0.06);
-    drawTrail(mirrorPts(flankA), 24, 0.06);
-  }
-
-  const flankB: number[][] = [
-    [760, 1780],
-    [980, 1700],
-    [1210, 1580],
-    [1420, 1360],
-    [1600, 1230],
-  ];
-  if (!isRift) {
-    drawTrail(flankB, 22, 0.055);
-    drawTrail(mirrorPts(flankB), 22, 0.055);
-  }
-
-  const flankC: number[][] = [
-    [420, 1560],
-    [370, 1350],
-    [520, 1210],
-    [760, 1080],
-    [900, 1220],
-  ];
-  if (!isRift) {
-    drawTrail(flankC, 20, 0.05);
-    drawTrail(mirrorPts(flankC), 20, 0.05);
-  } else {
-    // Riftmere: worn lanes through the cliff chokepoints beside the water.
-    const northLane: number[][] = [
-      [520, 1735],
-      [370, 1380],
-      [560, 1030],
-      [640, 760],
-      [880, 560],
-      [1240, 200],
-      [1680, 170],
-      [2100, 240],
-      [2460, 430],
-      [2690, 450],
-    ];
-    drawTrail(northLane, 30, 0.08);
-    drawTrail(mirrorPts(northLane), 30, 0.08);
-    const westLane: number[][] = [
-      [700, 1980],
-      [940, 1600],
-      [1140, 1340],
-      [1320, 1290],
-      [1440, 1430],
-      [1600, 1660],
-      [1900, 1830],
-      [2250, 1630],
-      [2480, 1520],
-    ];
-    drawTrail(westLane, 24, 0.07);
-    drawTrail(mirrorPts(westLane), 24, 0.07);
-    const rimLane: number[][] = [
-      [900, 1580],
-      [980, 1220],
-      [1060, 900],
-      [940, 620],
-      [800, 360],
-    ];
-    drawTrail(rimLane, 18, 0.06);
-    drawTrail(mirrorPts(rimLane), 18, 0.06);
-    // The central crossing over the ley rift: stone causeway.
-    drawTrail([[1440, 950], [1600, 1100], [1760, 1250]], 44, 0.09);
-  }
-
-  // 6. Craters / shallow pits
-  const craters: [number, number, number][] = isRift
-    ? [
-        [250, 1250, 52],
-        [1010, 270, 42],
-        [2250, 1940, 48],
-        [2900, 1050, 50],
-        [1220, 1760, 44],
-        [1980, 480, 40],
-        [2860, 1800, 38],
-        [700, 1240, 36],
-      ]
-    : [
-        [350, 880, 58],
-        [1500, 760, 44],
-        [1840, 1500, 62],
-        [2860, 1200, 50],
-        [620, 300, 46],
-        [2460, 1960, 54],
-        [1120, 2020, 40],
-        [2130, 980, 36],
-      ];
-  for (const [cx, cy, cr] of craters) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(1, 0.72);
-    ctx.beginPath();
-    ctx.arc(2, 4, cr, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(10,20,16,0.26)';
-    ctx.fill();
-    const g = ctx.createRadialGradient(-cr * 0.3, -cr * 0.3, 2, 0, 0, cr);
-    g.addColorStop(0, 'rgba(122,117,110,0.2)');
-    g.addColorStop(0.7, 'rgba(24,42,32,0.34)');
-    g.addColorStop(1, 'rgba(14,26,20,0.5)');
-    ctx.beginPath();
-    ctx.arc(-4, -3, cr * 0.86, 0, Math.PI * 2);
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.beginPath();
-    ctx.arc(0, 0, cr, 0.3, Math.PI * 1.45);
-    ctx.strokeStyle = 'rgba(216,239,230,0.09)';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // 7. Spawn pads + faint zone halos around bases and nodes
-  halo(ctx, map.playerBase.x, map.playerBase.y, 360, 'rgba(46,163,107,0.12)');
-  halo(ctx, map.enemyBase.x, map.enemyBase.y, 360, 'rgba(201,59,42,0.10)');
-  for (const base of [map.playerBase, map.enemyBase]) {
-    // Ruined stone pad ring marks the start point
-    ctx.save();
-    ctx.translate(base.x, base.y);
-    ctx.beginPath();
-    ctx.arc(0, 0, 132, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(201,151,63,0.22)';
-    ctx.lineWidth = 6;
-    ctx.setLineDash([26, 20]);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.arc(0, 0, 146, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(138,133,120,0.2)';
-    ctx.lineWidth = 10;
-    ctx.stroke();
-    ctx.restore();
-  }
+  // 6. Base pads + node beds: light, clear, ringed.
+  halo(ctx, map.playerBase.x, map.playerBase.y, 330, 'rgba(46,163,107,0.14)');
+  halo(ctx, map.enemyBase.x, map.enemyBase.y, 330, 'rgba(201,59,42,0.12)');
+  drawBasePad(ctx, map.playerBase.x, map.playerBase.y, VALE.player);
+  drawBasePad(ctx, map.enemyBase.x, map.enemyBase.y, VALE.enemy);
   for (const n of map.nodes) {
-    if (n.type === 'mass') halo(ctx, n.x, n.y, n.richness > 1 ? 150 : 112, 'rgba(232,184,75,0.08)');
-    else halo(ctx, n.x, n.y, 108, 'rgba(111,216,210,0.08)');
+    halo(ctx, n.x, n.y, n.radius + 96, n.type === 'mass' ? 'rgba(232,184,75,0.13)' : 'rgba(57,213,192,0.12)');
+    drawNodeBed(ctx, n);
   }
 
-  // 8. Ground speckle, grit and micro-cracks
-  ctx.save();
-  for (let i = 0; i < 5200; i++) {
-    const x = rnd() * W;
-    const y = rnd() * H;
-    const size = 0.8 + rnd() * 2.4;
-    const light = rnd() > 0.52;
-    ctx.globalAlpha = 0.03 + rnd() * 0.07;
-    ctx.fillStyle = light ? '#D8EFE6' : '#0C1813';
-    if (rnd() > 0.7) {
-      ctx.beginPath();
-      ctx.ellipse(x, y, size * 2.2, size * 0.75, rnd() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    } else {
-      ctx.fillRect(x, y, size, size);
-    }
-  }
-  ctx.restore();
-
-  // Larger pebble clusters + scrub tufts (moss green, never amber here)
-  for (let i = 0; i < 84; i++) {
-    const x = rnd() * W;
-    const y = rnd() * H;
-    const isTuft = rnd() > 0.45;
-    if (isTuft) {
-      const col = rnd() > 0.5 ? 'rgba(78,122,74,0.34)' : 'rgba(122,117,110,0.26)';
-      ctx.strokeStyle = col;
-      ctx.lineWidth = 1.5;
-      for (let k = 0; k < 5; k++) {
-        const a = -Math.PI / 2 + (k - 2) * 0.38 + (rnd() - 0.5) * 0.2;
-        const len = 8 + rnd() * 10;
-        ctx.beginPath();
-        ctx.moveTo(x + (k - 2) * 2, y);
-        ctx.quadraticCurveTo(x + (k - 2) * 2 + Math.cos(a) * len * 0.5, y + Math.sin(a) * len * 0.5, x + (k - 2) * 2 + Math.cos(a) * len, y + Math.sin(a) * len);
-        ctx.stroke();
+  // 7. Flush ground detail on open ground only: grass tufts + flat pebbles,
+  //    kept off lanes, pads, beds and obstacle discs. Small and pale — these
+  //    are ground cover, and nothing here stands up.
+  const clearGround = (x: number, y: number): boolean => {
+    if (x < 60 || y < 60 || x > W - 60 || y > H - 60) return false;
+    for (const ob of map.obstacles) if (Math.hypot(x - ob.x, y - ob.y) < ob.radius + 26) return false;
+    for (const n of map.nodes) if (Math.hypot(x - n.x, y - n.y) < n.radius + 62) return false;
+    if (Math.hypot(x - map.playerBase.x, y - map.playerBase.y) < 240) return false;
+    if (Math.hypot(x - map.enemyBase.x, y - map.enemyBase.y) < 240) return false;
+    for (const lane of lanes) {
+      for (let i = 0; i < lane.pts.length - 1; i++) {
+        if (distToSeg(x, y, lane.pts[i], lane.pts[i + 1]) < lane.width / 2 + 22) return false;
       }
-    } else {
-      for (let k = 0; k < 3; k++) {
-        ctx.beginPath();
-        ctx.ellipse(x + (rnd() - 0.5) * 18, y + (rnd() - 0.5) * 12, 2 + rnd() * 4, 1.5 + rnd() * 2.5, rnd() * 3, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(138,133,120,0.26)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(14,26,20,0.3)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-    }
-  }
-
-  // 9. Map-specific centrepiece
-  if (isRift) {
-    drawLeyRift(ctx, rnd);
-  } else {
-    drawEmberCracks(ctx, 1600, 1100, rnd);
-  }
-
-  // 10. Tactical grid + map coordinates (brass/cream, very low alpha)
-  ctx.save();
-  ctx.strokeStyle = 'rgba(201,151,63,0.06)';
-  ctx.lineWidth = 1.5;
-  for (let x = 0; x <= W; x += 400) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, H);
-    ctx.stroke();
-  }
-  for (let y = 0; y <= H; y += 400) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
-    ctx.stroke();
-  }
-  ctx.fillStyle = 'rgba(242,234,216,0.2)';
-  ctx.font = '700 22px Georgia, "Times New Roman", serif';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  for (let gx = 0; gx < 8; gx++) {
-    for (let gy = 0; gy < 6; gy++) {
-      const label = `${String.fromCharCode(65 + gx)}-${gy + 1}`;
-      ctx.fillText(label, gx * 400 + 16, gy * 400 + 12);
-      ctx.strokeStyle = 'rgba(201,151,63,0.2)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(gx * 400 - 7, gy * 400);
-      ctx.lineTo(gx * 400 + 7, gy * 400);
-      ctx.moveTo(gx * 400, gy * 400 - 7);
-      ctx.lineTo(gx * 400, gy * 400 + 7);
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-
-  // 11. Obstacles: water bodies (Riftmere lakes), cliffs, rocks.
-  const waters = map.obstacles.filter((ob) => ob.type === 'water');
-  for (const ob of waters) drawWaterBank(ctx, ob.x, ob.y, ob.radius);
-  for (const ob of waters) drawWaterBody(ctx, ob.x, ob.y, ob.radius);
-  for (const ob of waters) drawWaterDetails(ctx, ob.x, ob.y, ob.radius, ob.seed);
-  for (const ob of map.obstacles) {
-    if (ob.type === 'water') continue;
-    if (ob.type === 'cliff') drawCliff(ctx, ob.x, ob.y, ob.radius, ob.sides, ob.seed);
-    else drawObstacle(ctx, ob.x, ob.y, ob.radius, ob.sides, ob.seed);
-  }
-
-  if (isRift) drawLeyRiftCore(ctx);
-
-  // 12. Props: dead white trees + ruin stones. Skip spots near nodes or spawn pads.
-  const clearSpot = (x: number, y: number, pad: number): boolean => {
-    if (x < 70 || y < 70 || x > W - 70 || y > H - 70) return false;
-    if (distToNodes(map, x, y) < pad) return false;
-    if (Math.hypot(x - map.playerBase.x, y - map.playerBase.y) < 210) return false;
-    if (Math.hypot(x - map.enemyBase.x, y - map.enemyBase.y) < 210) return false;
-    for (const ob of map.obstacles) {
-      if (Math.hypot(x - ob.x, y - ob.y) < ob.radius * 1.35 + 16) return false;
     }
     return true;
   };
-  if (!isRift) {
-    // Dead white trees, denser toward flanks, kept off the central ember field.
-    let placed = 0;
-    for (let i = 0; i < 220 && placed < 54; i++) {
-      const x = 90 + rnd() * (W - 180);
-      const y = 90 + rnd() * (H - 180);
-      if (!clearSpot(x, y, 26)) continue;
-      if (Math.hypot(x - 1600, y - 1100) < 300) continue;
-      drawDeadTree(ctx, x, y, 0.85 + rnd() * 0.55, rnd);
-      placed++;
-    }
-    // Ruin stones
-    let ruins = 0;
-    for (let i = 0; i < 120 && ruins < 26; i++) {
-      const x = 100 + rnd() * (W - 200);
-      const y = 100 + rnd() * (H - 200);
-      if (!clearSpot(x, y, 34)) continue;
-      drawRuinStone(ctx, x, y, 0.9 + rnd() * 0.5, rnd);
-      ruins++;
-    }
-  } else {
-    // Riftmere: fewer pale reeds/trees, more ruin stones near the lanes.
-    let placed = 0;
-    for (let i = 0; i < 140 && placed < 20; i++) {
-      const x = 90 + rnd() * (W - 180);
-      const y = 90 + rnd() * (H - 180);
-      if (!clearSpot(x, y, 30)) continue;
-      if (Math.hypot(x - 1600, y - 1100) < 280) continue;
-      drawDeadTree(ctx, x, y, 0.75 + rnd() * 0.35, rnd);
-      placed++;
-    }
-    let ruins = 0;
-    for (let i = 0; i < 120 && ruins < 22; i++) {
-      const x = 100 + rnd() * (W - 200);
-      const y = 100 + rnd() * (H - 200);
-      if (!clearSpot(x, y, 36)) continue;
-      drawRuinStone(ctx, x, y, 0.9 + rnd() * 0.5, rnd);
-      ruins++;
-    }
-    // Brass tide-gates at the two central chokepoint cliffs.
-    const gateCliffs: Obstacle[] = map.obstacles
-      .filter((ob) => ob.type === 'cliff' && ob.radius <= 70)
-      .sort((a, b) => Math.hypot(a.x - 1600, a.y - 1100) - Math.hypot(b.x - 1600, b.y - 1100));
-    const seen: number[][] = [];
-    for (const c of gateCliffs) {
-      if (seen.some(([gx, gy]) => Math.hypot(gx - c.x, gy - c.y) < 260)) continue;
-      seen.push([c.x, c.y]);
-      if (seen.length > 2) break;
-      drawTideGate(ctx, c.x, c.y, -0.86);
-    }
-  }
-
-  // Glowing accents: ash-lichen (Vale) / tiny ley glints (Riftmere). Violet only in Riftmere.
-  for (let i = 0; i < 18; i++) {
-    const x = 140 + rnd() * (W - 280);
-    const y = 140 + rnd() * (H - 280);
-    if (distToNodes(map, x, y) < 40) continue;
-    const n = 2 + Math.floor(rnd() * 3);
-    for (let k = 0; k < n; k++) {
-      const px = x + (rnd() - 0.5) * 30;
-      const py = y + (rnd() - 0.5) * 24;
-      ctx.save();
-      if (isRift) {
-        ctx.shadowColor = 'rgba(155,109,255,0.6)';
-        ctx.shadowBlur = 8;
-        ctx.fillStyle = 'rgba(217,198,255,0.5)';
-      } else {
-        ctx.shadowColor = 'rgba(255,179,92,0.5)';
-        ctx.shadowBlur = 7;
-        ctx.fillStyle = 'rgba(255,196,120,0.32)';
+  let tufts = 0;
+  for (let i = 0; i < 900 && tufts < 340; i++) {
+    const x = 60 + rnd() * (W - 120);
+    const y = 60 + rnd() * (H - 120);
+    if (!clearGround(x, y)) continue;
+    tufts++;
+    const gloam = gloamSide(x, y);
+    if (rnd() > 0.32) {
+      ctx.strokeStyle = gloam ? 'rgba(160,110,60,0.5)' : 'rgba(74,124,92,0.55)';
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      for (let k = 0; k < 5; k++) {
+        const a = -Math.PI / 2 + (k - 2) * 0.36 + (rnd() - 0.5) * 0.2;
+        const len = 9 + rnd() * 11;
+        ctx.beginPath();
+        ctx.moveTo(x + (k - 2) * 2.5, y);
+        ctx.lineTo(x + (k - 2) * 2.5 + Math.cos(a) * len, y + Math.sin(a) * len);
+        ctx.stroke();
       }
+    } else {
       ctx.beginPath();
-      ctx.arc(px, py, 1.3 + rnd() * 1.8, 0, Math.PI * 2);
+      ctx.ellipse(x, y, 5 + rnd() * 7, 3 + rnd() * 4, rnd() * 3, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(201,194,168,0.55)';
       ctx.fill();
-      ctx.restore();
+      ctx.strokeStyle = 'rgba(70,84,90,0.3)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
     }
   }
 
-  // 13. Map border rim and brass corner brackets
-  const rim = (x0: number, y0: number, x1: number, y1: number, rx: number, ry: number, rw: number, rh: number, c0: string, c1: string): void => {
-    const g = ctx.createLinearGradient(x0, y0, x1, y1);
-    g.addColorStop(0, c0);
-    g.addColorStop(1, c1);
-    ctx.fillStyle = g;
-    ctx.fillRect(rx, ry, rw, rh);
-  };
-  rim(0, 0, 0, 96, 0, 0, W, 96, 'rgba(6,14,11,0.72)', 'rgba(6,14,11,0)');
-  rim(0, H, 0, H - 96, 0, H - 96, W, 96, 'rgba(6,14,11,0.72)', 'rgba(6,14,11,0)');
-  rim(0, 0, 96, 0, 0, 0, 96, H, 'rgba(6,14,11,0.72)', 'rgba(6,14,11,0)');
-  rim(W, 0, W - 96, 0, W - 96, 0, 96, H, 'rgba(6,14,11,0.72)', 'rgba(6,14,11,0)');
-  ctx.strokeStyle = 'rgba(201,151,63,0.28)';
-  ctx.lineWidth = 3;
-  ctx.strokeRect(24, 24, W - 48, H - 48);
-  ctx.strokeStyle = 'rgba(235,192,106,0.7)';
-  ctx.lineWidth = 6;
-  const b = 44;
+  // 8. Blocked discs, exactly on their collision circles. Water first so
+  //    overlapping lake chains merge into one dark body, then land blockers.
+  for (const ob of map.obstacles) if (ob.type === 'water') drawObstacle(ctx, ob);
+  for (const ob of map.obstacles) if (ob.type !== 'water') drawObstacle(ctx, ob);
+
+  // 9. Ley line glowing through the lake chain, then the one true crossing:
+  //    plank-and-brass causeway over it, through the gap.
+  if (isRift) {
+    drawLeyLine(ctx);
+    drawCauseway(ctx);
+  }
+
+  // 10. Map edge: dark slate frame + brass line. The frame is the blocked
+  //     boundary — light ground runs right up to it and stops.
+  ctx.fillStyle = VALE.iron;
+  ctx.fillRect(0, 0, W, 26);
+  ctx.fillRect(0, H - 26, W, 26);
+  ctx.fillRect(0, 0, 26, H);
+  ctx.fillRect(W - 26, 0, 26, H);
+  ctx.strokeStyle = VALE.brass;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(28, 28, W - 56, H - 56);
+  ctx.fillStyle = VALE.brassBright;
+  for (let x = 90; x < W - 60; x += 160) {
+    ctx.fillRect(x, 10, 7, 7);
+    ctx.fillRect(x, H - 17, 7, 7);
+  }
+  for (let y = 90; y < H - 60; y += 160) {
+    ctx.fillRect(10, y, 7, 7);
+    ctx.fillRect(W - 17, y, 7, 7);
+  }
+  // Brass corner brackets.
+  ctx.strokeStyle = VALE.brassBright;
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
   const corner = (cx: number, cy: number, sx: number, sy: number) => {
     ctx.beginPath();
-    ctx.moveTo(cx + sx * b, cy);
+    ctx.moveTo(cx + sx * 54, cy);
     ctx.lineTo(cx, cy);
-    ctx.lineTo(cx, cy + sy * b);
+    ctx.lineTo(cx, cy + sy * 54);
     ctx.stroke();
   };
-  corner(34, 34, 1, 1);
-  corner(W - 34, 34, -1, 1);
-  corner(34, H - 34, 1, -1);
-  corner(W - 34, H - 34, -1, -1);
+  corner(40, 40, 1, 1);
+  corner(W - 40, 40, -1, 1);
+  corner(40, H - 40, 1, -1);
+  corner(W - 40, H - 40, -1, -1);
 
   return canvas;
 }

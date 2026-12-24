@@ -16,8 +16,9 @@
    - Strain tell layers over T1-T3 in the same silhouette family: T1 base
      tell, T2 tell + trim pips, T3 tell enlarged + glow. Core shape and the
      v2 tier trim are never replaced, only layered on.
-   - Tael palette governs. Gloam violet is enemy-elites-only and is NOT used
-     for any strain here (reserved, untouched).
+   - Atlantis-tech steampunk Gloam: copper / rust / ember spikes, slate and
+     stoneLight for Hollow, brass only as tarnished doctrine trim. Violet is
+     drain-elites-only and is NOT used for any strain/doctrine here.
 
    Navi named Scout/Soldier/Brute/Archer/Mage/Cleric/Siege generically; the
    tells below map onto the actual roster kinds (Commander + 11 units) —
@@ -58,6 +59,9 @@ export const STRAIN_PALETTE = {
   cream: VALE.textCream,        /* hot optic centre / banner text */
   panel: VALE.panel,            /* doctrine banner panel */
   panelEdge: VALE.panelEdge,    /* doctrine banner edge */
+  copper: VALE.copper, brass: VALE.brass, brassBright: VALE.brassBright,
+  iron: VALE.iron, slate: VALE.slate, stoneLight: VALE.stoneLight,
+  parchment: VALE.parchment,
   /* gloamViolet intentionally absent: enemy elites only, never a strain. */
 } as const;
 
@@ -69,16 +73,16 @@ export interface StrainArt {
 }
 export const STRAINS: StrainArt[] = [
   { id: 'hollow', name: 'Hollow Husk', role: 'SPEED · FAST / FRAGILE',
-    tell: 'pale ash elongated silhouette + twin long rear streamers',
-    main: STRAIN_PALETTE.ash, trim: STRAIN_PALETTE.paleStone,
-    glow: STRAIN_PALETTE.ash, scaleX: 1.14, scaleY: 0.84 },
+    tell: 'pale slate/stone elongated silhouette + twin tattered rear streamers',
+    main: STRAIN_PALETTE.ash, trim: STRAIN_PALETTE.stoneLight,
+    glow: STRAIN_PALETTE.slate, scaleX: 1.14, scaleY: 0.84 },
   { id: 'thornback', name: 'Thornback', role: 'ARMOR · BULKY / PLATED',
-    tell: 'wider heavier body + rust armor plates + thorn spikes along the back',
-    main: STRAIN_PALETTE.rust, trim: STRAIN_PALETTE.char,
+    tell: 'wider heavier body + copper/rust riveted plates + ember-tipped thorn spikes',
+    main: STRAIN_PALETTE.copper, trim: STRAIN_PALETTE.char,
     glow: STRAIN_PALETTE.emberOrange, scaleX: 0.96, scaleY: 1.12 },
   { id: 'emberEye', name: 'Ember-Eye', role: 'RANGE · GLOWING OPTICS',
-    tell: 'twin glowing ember-orange eyes/optics at the front',
-    main: STRAIN_PALETTE.emberOrange, trim: STRAIN_PALETTE.enemy,
+    tell: 'twin glowing ember optics in copper housings at the front',
+    main: STRAIN_PALETTE.emberOrange, trim: STRAIN_PALETTE.copper,
     glow: STRAIN_PALETTE.emberOrange, scaleX: 1, scaleY: 1 },
 ];
 export const STRAIN_BY_ID: Record<StrainId, StrainArt> = {
@@ -114,8 +118,11 @@ export function strainOverlay(c: Ctx, strain: StrainId, kind: UnitKind, tier: Ti
   else emberEyeTell(c, kind, s, k);
   if (tier >= 2) { /* strain trim pips, rear top/bottom (mirror of v2 tier pips) */
     const col = STRAIN_BY_ID[strain].main;
-    C(c, -s * 0.62, -s * 0.92, 2.8, col, col);
-    C(c, -s * 0.62, s * 0.92, 2.8, col, col);
+    for (const sy of [-1, 1]) {
+      P(c, [[-s * 0.62, sy * s * 0.92 - 3.4], [-s * 0.62 + 3.4, sy * s * 0.92],
+            [-s * 0.62, sy * s * 0.92 + 3.4], [-s * 0.62 - 3.4, sy * s * 0.92]], col);
+      C(c, -s * 0.62, sy * s * 0.92, 1.2, STRAIN_PALETTE.parchment, null);
+    }
   }
   if (tier === 3) { /* glow arc behind, strain colour — never a full ring,
                        so it cannot be mistaken for the v2 T3 tier ring */
@@ -136,18 +143,27 @@ function hollowTell(c: Ctx, kind: UnitKind, s: number, k: number): void {
   for (const sy of [-1, 1]) {
     P(c, [[-s * 0.55, sy * s * 0.42], [-s * 0.55 - len, sy * s * 0.78],
           [-s * 0.55 - len * 0.72, sy * s * 0.3], [-s * 0.4, sy * s * 0.18]],
-      STRAIN_PALETTE.ash);
+      STRAIN_PALETTE.slate);
+    P(c, [[-s * 0.55, sy * s * 0.42], [-s * 0.55 - len * 0.72, sy * s * 0.66],
+          [-s * 0.55 - len * 0.72, sy * s * 0.3], [-s * 0.4, sy * s * 0.18]],
+      STRAIN_PALETTE.ash, null);
     L(c, -s * 0.55, sy * s * 0.42, -s * 0.55 - len, sy * s * 0.78,
-      STRAIN_PALETTE.paleStone, 2.2);
+      STRAIN_PALETTE.stoneLight, 2.4);
     /* long thin limb strut under each streamer */
     L(c, -s * 0.3, sy * s * 0.55, -s * 0.3 - len * 0.62, sy * s * 0.92,
-      STRAIN_PALETTE.ash, 2.6);
+      STRAIN_PALETTE.iron, 3);
+    L(c, -s * 0.3, sy * s * 0.55, -s * 0.3 - len * 0.62, sy * s * 0.92,
+      STRAIN_PALETTE.ash, 1.6);
   }
   /* pale spine stripe + washed front pip */
   P(c, [[-s * 0.7, -s * 0.13], [s * 0.62, -s * 0.13], [s * 0.78, 0],
-        [s * 0.62, s * 0.13], [-s * 0.7, s * 0.13]], STRAIN_PALETTE.ash);
-  L(c, -s * 0.7, 0, s * 0.62, 0, STRAIN_PALETTE.paleStone, 2.2);
-  C(c, s * 0.66, 0, 3.4 * k, STRAIN_PALETTE.paleStone, STRAIN_PALETTE.ash);
+        [s * 0.62, s * 0.13], [-s * 0.7, s * 0.13]], STRAIN_PALETTE.slate);
+  L(c, -s * 0.7, 0, s * 0.62, 0, STRAIN_PALETTE.stoneLight, 2.4);
+  for (let i = 0; i < 3; i++) /* cracked vertebra rivets */
+    C(c, -s * 0.42 + i * s * 0.42, 0, 1.7, STRAIN_PALETTE.iron, null);
+  P(c, [[s * 0.66, -4.2 * k], [s * 0.66 + 4.2 * k, 0], [s * 0.66, 4.2 * k],
+        [s * 0.66 - 4.2 * k, 0]], STRAIN_PALETTE.stoneLight);
+  C(c, s * 0.66, 0, 1.6 * k, STRAIN_PALETTE.char, null);
 }
 
 /* Thornback: bulky, plated, thorn-spiked back. Rust armor plates cap the
@@ -160,7 +176,9 @@ function thornbackTell(c: Ctx, kind: UnitKind, s: number, k: number): void {
     /* flank armor plate */
     P(c, [[-s * 0.78, sy * s * 0.98], [s * 0.3, sy * s * 0.98],
           [s * 0.62, sy * s * 0.66], [-s * 0.5, sy * s * 0.66]],
-      STRAIN_PALETTE.rust);
+      STRAIN_PALETTE.copper);
+    for (let i = 0; i < 3; i++) /* plate rivets */
+      C(c, -s * 0.58 + i * s * 0.42, sy * s * 0.84, 1.8, STRAIN_PALETTE.iron, null);
     L(c, -s * 0.78, sy * s * 0.98, s * 0.3, sy * s * 0.98,
       STRAIN_PALETTE.emberOrange, 2.2);
     if (extra) { /* second, inner plate row on Brute/Siege equivalents */
@@ -177,13 +195,16 @@ function thornbackTell(c: Ctx, kind: UnitKind, s: number, k: number): void {
     const y = (i - 2) * s * 0.34;
     const len = spike * (1 - Math.abs(i - 2) * 0.16);
     P(c, [[-s * 0.72, y - s * 0.11], [-s * 0.72 - len, y],
-          [-s * 0.72, y + s * 0.11]], STRAIN_PALETTE.char);
+          [-s * 0.72, y + s * 0.11]], STRAIN_PALETTE.iron);
+    L(c, -s * 0.72, y - s * 0.11, -s * 0.72, y + s * 0.11, STRAIN_PALETTE.copper, 3);
     C(c, -s * 0.72 - len, y, 2 * k, STRAIN_PALETTE.emberOrange,
       STRAIN_PALETTE.emberOrange);
   }
   /* rust brow plate at the front so the tell also reads head-on */
   P(c, [[s * 0.52, -s * 0.34], [s * 0.86, -s * 0.16], [s * 0.86, s * 0.16],
-        [s * 0.52, s * 0.34]], STRAIN_PALETTE.rust);
+        [s * 0.52, s * 0.34]], STRAIN_PALETTE.copper);
+  L(c, s * 0.62, -s * 0.26, s * 0.62, s * 0.26, STRAIN_PALETTE.emberOrange, 2.4);
+  C(c, s * 0.74, 0, 2, STRAIN_PALETTE.iron, null);
 }
 
 /* Ember-Eye: glowing ember eyes / long optics. Twin ember-orange lenses at
@@ -194,7 +215,9 @@ function emberEyeTell(c: Ctx, kind: UnitKind, s: number, k: number): void {
   const ranged = STRAIN_RANGED_KINDS.indexOf(kind) >= 0;
   if (ranged) {
     /* long optic: stalk + big lens, upper front */
-    L(c, s * 0.3, -s * 0.3, s * 0.72, -s * 0.52, STRAIN_PALETTE.char, 4);
+    L(c, s * 0.3, -s * 0.3, s * 0.72, -s * 0.52, STRAIN_PALETTE.iron, 5);
+    L(c, s * 0.3, -s * 0.3, s * 0.72, -s * 0.52, STRAIN_PALETTE.copper, 2.4);
+    C(c, s * 0.78, -s * 0.56, s * 0.26 * k, STRAIN_PALETTE.copper, null);
     C(c, s * 0.78, -s * 0.56, s * 0.21 * k, STRAIN_PALETTE.emberOrange,
       STRAIN_PALETTE.emberOrange);
     C(c, s * 0.78, -s * 0.56, s * 0.1 * k, STRAIN_PALETTE.cream,
@@ -208,6 +231,7 @@ function emberEyeTell(c: Ctx, kind: UnitKind, s: number, k: number): void {
     L(c, s * 1.02, -s * 0.56, s * 1.22, -s * 0.56, STRAIN_PALETTE.emberOrange, 2.4);
   } else {
     for (const sy of [-1, 1]) {
+      C(c, s * 0.68, sy * s * 0.3, s * 0.19 * k, STRAIN_PALETTE.copper, null);
       C(c, s * 0.68, sy * s * 0.3, s * 0.15 * k, STRAIN_PALETTE.emberOrange,
         STRAIN_PALETTE.emberOrange);
       C(c, s * 0.68, sy * s * 0.3, s * 0.065 * k, STRAIN_PALETTE.cream, null);
@@ -240,14 +264,14 @@ export function strainGlyph(c: Ctx, strain: StrainId, size: number): void {
   c.save(); c.scale(u, u);
   if (strain === 'hollow') {
     P(c, [[-3, -7], [9, -2.4], [11, 0], [9, 2.4], [-3, 7], [-6, 0]],
-      STRAIN_PALETTE.ash);
-    L(c, -3, 0, 9, 0, STRAIN_PALETTE.paleStone, 2);
+      STRAIN_PALETTE.slate);
+    L(c, -3, 0, 9, 0, STRAIN_PALETTE.stoneLight, 2.2);
     C(c, 6.5, 0, 2, STRAIN_PALETTE.char, null);
     for (const dy of [-6, 0, 6])
       L(c, -11, dy, -6.5, dy * 0.7, STRAIN_PALETTE.ash, 2.2);
   } else if (strain === 'thornback') {
     P(c, [[-6, -8], [6, -8], [8, -2], [5, 7], [0, 10], [-5, 7], [-8, -2]],
-      STRAIN_PALETTE.rust);
+      STRAIN_PALETTE.copper);
     P(c, [[-3.4, -5], [3.4, -5], [4.4, -1], [2.6, 5], [0, 7], [-2.6, 5], [-4.4, -1]],
       STRAIN_PALETTE.char);
     for (let i = 0; i < 5; i++) {
@@ -276,7 +300,9 @@ export function strainIcon(c: Ctx, strain: StrainId, size: number): void {
   const u = size / 24;
   c.save(); c.scale(u, u);
   P(c, [[0, -11.4], [9.9, -5.7], [9.9, 5.7], [0, 11.4], [-9.9, 5.7], [-9.9, -5.7]],
-    STRAIN_PALETTE.char, STRAIN_BY_ID[strain].main, 1.8);
+    STRAIN_PALETTE.iron, STRAIN_BY_ID[strain].main, 1.8);
+  P(c, [[0, -9.6], [8.3, -4.8], [8.3, 4.8], [0, 9.6], [-8.3, 4.8], [-8.3, -4.8]],
+    STRAIN_PALETTE.char, STRAIN_PALETTE.copper, 1);
   c.restore();
   strainGlyph(c, strain, size * 0.78);
 }
@@ -290,8 +316,10 @@ export function strainIcon(c: Ctx, strain: StrainId, size: number): void {
 export function drawCoreStrainBanner(c: Ctx, strain: StrainId, wave: number = 0): void {
   const art = STRAIN_BY_ID[strain];
   const sway = Math.sin(wave * Math.PI * 2) * 3;
-  L(c, 0, 0, 0, -66, STRAIN_PALETTE.char, 4);
-  C(c, 0, -69, 4, art.main, art.glow);
+  L(c, 0, 0, 0, -66, STRAIN_PALETTE.iron, 5);
+  L(c, 0, 0, 0, -66, STRAIN_PALETTE.copper, 2.2);
+  P(c, [[0, -74], [4, -69], [0, -64], [-4, -69]], art.main);
+  C(c, 0, -69, 1.6, STRAIN_PALETTE.parchment, null);
   /* swallowtail cloth */
   P(c, [[2, -64], [38 + sway, -58], [30 + sway, -48], [38 + sway, -38],
         [2, -32]], art.main);
@@ -356,7 +384,7 @@ export const DOCTRINES: DoctrineArt[] = [
   { id: 'aggressor', name: 'Aggressor', role: 'PUSHES EARLY · HUNTS YOUR CORE',
     accent: STRAIN_PALETTE.enemy },
   { id: 'turtle', name: 'Turtle', role: 'FORTIFIES · LATE DEATHBALL',
-    accent: VALE.paleMoss },
+    accent: VALE.brass },
   { id: 'swarm', name: 'Swarm', role: 'CHEAP UNITS · MANY FRONTS',
     accent: STRAIN_PALETTE.emberOrange },
 ];
@@ -379,13 +407,13 @@ export function doctrineGlyph(c: Ctx, doctrine: DoctrineId, size: number): void 
   } else if (doctrine === 'turtle') {
     /* ward dome over a keep */
     c.beginPath(); c.arc(0, 5.5, 10.4, Math.PI, 0);
-    c.strokeStyle = VALE.paleMoss; c.lineWidth = 2.8; c.stroke();
+    c.strokeStyle = STRAIN_PALETTE.brass; c.lineWidth = 2.8; c.stroke();
     c.beginPath(); c.arc(0, 5.5, 7, Math.PI, 0);
     c.strokeStyle = STRAIN_PALETTE.cream; c.lineWidth = 1.6; c.stroke();
-    R(c, -5.4, -0.5, 10.8, 7.4, 1.4, VALE.moss);
-    P(c, [[-6.6, -0.5], [0, -5.6], [6.6, -0.5]], VALE.paleMoss);
-    C(c, 0, 3.4, 1.9, STRAIN_PALETTE.cream, STRAIN_PALETTE.cream);
-    L(c, -10.6, 8.6, 10.6, 8.6, VALE.paleMoss, 2.6);
+    R(c, -5.4, -0.5, 10.8, 7.4, 1.4, STRAIN_PALETTE.slate);
+    P(c, [[-6.6, -0.5], [0, -5.6], [6.6, -0.5]], STRAIN_PALETTE.copper);
+    C(c, 0, 3.4, 1.9, STRAIN_PALETTE.parchment, STRAIN_PALETTE.brassBright);
+    L(c, -10.6, 8.6, 10.6, 8.6, STRAIN_PALETTE.brass, 2.6);
   } else {
     /* swarm: many small ember triangles converging */
     const pts: number[][] = [[-8, -6], [-3.4, -8.4], [2, -7], [7.4, -8],
@@ -407,20 +435,24 @@ export function drawDoctrineBanner(c: Ctx, doctrine: DoctrineId, w: number = 340
   const d = DOCTRINE_BY_ID[doctrine];
   R(c, 1, 1, w - 2, h - 2, 12, STRAIN_PALETTE.panel);
   c.beginPath(); c.roundRect(1, 1, w - 2, h - 2, 12);
-  c.strokeStyle = STRAIN_PALETTE.panelEdge; c.lineWidth = 2.4; c.stroke();
+  c.strokeStyle = STRAIN_PALETTE.brass; c.lineWidth = 2.6; c.stroke();
+  c.beginPath(); c.roundRect(5, 5, w - 10, h - 10, 9);
+  c.strokeStyle = STRAIN_PALETTE.panelEdge; c.lineWidth = 1.2; c.stroke();
+  for (const [rx, ry] of [[12, 12], [w - 12, 12], [12, h - 12], [w - 12, h - 12]])
+    C(c, rx, ry, 2, STRAIN_PALETTE.brassBright, null);
   /* accent stripe + glyph chip */
   P(c, [[1, 13], [9, 1], [17, 1], [9, h - 1], [1, h - 13]], d.accent, null);
   c.save(); c.translate(52, h / 2);
   c.beginPath(); c.arc(0, 0, 30, 0, 7);
-  c.fillStyle = VALE.deepMoss; c.fill();
+  c.fillStyle = STRAIN_PALETTE.iron; c.fill();
   c.strokeStyle = d.accent; c.lineWidth = 2.4; c.stroke();
   doctrineGlyph(c, doctrine, 46);
   c.restore();
-  c.fillStyle = VALE.muted; c.font = '700 11px system-ui, sans-serif';
+  c.fillStyle = STRAIN_PALETTE.stoneLight; c.font = '700 11px system-ui, sans-serif';
   c.fillText('ENEMY DOCTRINE', 96, h / 2 - 16);
-  c.fillStyle = STRAIN_PALETTE.cream; c.font = '800 27px system-ui, sans-serif';
+  c.fillStyle = STRAIN_PALETTE.parchment; c.font = '800 27px system-ui, sans-serif';
   c.fillText(d.name.toUpperCase(), 95, h / 2 + 12);
-  c.fillStyle = VALE.muted; c.font = '600 11.5px system-ui, sans-serif';
+  c.fillStyle = STRAIN_PALETTE.stoneLight; c.font = '600 11.5px system-ui, sans-serif';
   c.fillText(d.role, 96, h / 2 + 30);
 }
 
@@ -429,12 +461,12 @@ export function drawDoctrineBanner(c: Ctx, doctrine: DoctrineId, w: number = 340
 export function strainIconSvg(strain: StrainId): string {
   const art = STRAIN_BY_ID[strain];
   const glyph = strain === 'hollow'
-    ? '<path d="M9 5 21 9.6 23 12 21 14.4 9 19 6 12z" fill="' + STRAIN_PALETTE.ash + '"/><path d="M9 12h12" stroke="' + STRAIN_PALETTE.paleStone + '" stroke-width="2"/><circle cx="18.5" cy="12" r="2" fill="' + STRAIN_PALETTE.char + '"/><path d="M1 6h4.5M1 12h4.5M1 18h4.5" stroke="' + STRAIN_PALETTE.ash + '" stroke-width="2.2" stroke-linecap="round"/>'
+    ? '<path d="M9 5 21 9.6 23 12 21 14.4 9 19 6 12z" fill="' + STRAIN_PALETTE.slate + '"/><path d="M9 12h12" stroke="' + STRAIN_PALETTE.stoneLight + '" stroke-width="2"/><circle cx="18.5" cy="12" r="2" fill="' + STRAIN_PALETTE.char + '"/><path d="M1 6h4.5M1 12h4.5M1 18h4.5" stroke="' + STRAIN_PALETTE.ash + '" stroke-width="2.2" stroke-linecap="round"/>'
     : strain === 'thornback'
-    ? '<path d="M6 4h12l2 6-3 9-5 3-5-3-3-9z" fill="' + STRAIN_PALETTE.rust + '"/><path d="M8.6 7h6.8l1 4-1.8 6L12 18.6 9.4 17 7.6 11z" fill="' + STRAIN_PALETTE.char + '"/><path d="M12 1.6 13.4 4h-2.8zM4.4 4.4 7 5.6 5.4 7.6zM19.6 4.4 17 5.6l1.6 2z" fill="' + STRAIN_PALETTE.char + '"/><circle cx="12" cy="12.5" r="2.2" fill="' + STRAIN_PALETTE.emberOrange + '"/>'
+    ? '<path d="M6 4h12l2 6-3 9-5 3-5-3-3-9z" fill="' + STRAIN_PALETTE.copper + '"/><path d="M8.6 7h6.8l1 4-1.8 6L12 18.6 9.4 17 7.6 11z" fill="' + STRAIN_PALETTE.char + '"/><path d="M12 1.6 13.4 4h-2.8zM4.4 4.4 7 5.6 5.4 7.6zM19.6 4.4 17 5.6l1.6 2z" fill="' + STRAIN_PALETTE.char + '"/><circle cx="12" cy="12.5" r="2.2" fill="' + STRAIN_PALETTE.emberOrange + '"/>'
     : '<path d="M1 12 8 5.6h8L23 12l-7 6.4H8z" fill="' + STRAIN_PALETTE.char + '"/><circle cx="12" cy="12" r="5.2" fill="' + STRAIN_PALETTE.emberOrange + '"/><circle cx="12" cy="12" r="2.6" fill="' + STRAIN_PALETTE.cream + '"/><circle cx="12" cy="12" r="1.2" fill="' + STRAIN_PALETTE.char + '"/>';
   return '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">'
-    + '<path d="M12 .6 21.9 6.3v11.4L12 23.4 2.1 17.7V6.3z" fill="' + STRAIN_PALETTE.char
+    + '<path d="M12 .6 21.9 6.3v11.4L12 23.4 2.1 17.7V6.3z" fill="' + STRAIN_PALETTE.iron
     + '" stroke="' + art.main + '" stroke-width="1.8" stroke-linejoin="round"/>'
     + '<g transform="translate(2.6 2.6) scale(.783)">' + glyph + '</g></svg>';
 }
@@ -443,7 +475,7 @@ export function doctrineIconSvg(doctrine: DoctrineId): string {
   const glyph = doctrine === 'aggressor'
     ? '<path d="M4 4.5 10 12l-6 7.5 2.6 0L12.6 12 6.6 4.5z" fill="' + STRAIN_PALETTE.enemy + '"/><path d="M10.4 4.5 16.4 12l-6 7.5h2.6L19 12l-6-7.5z" fill="' + STRAIN_PALETTE.emberOrange + '"/><path d="M2 21.6h20" stroke="' + STRAIN_PALETTE.emberOrange + '" stroke-width="2.2" stroke-linecap="round"/>'
     : doctrine === 'turtle'
-    ? '<path d="M1.6 17.5a10.4 10.4 0 0 1 20.8 0" fill="none" stroke="' + VALE.paleMoss + '" stroke-width="2.8"/><path d="M5 17.5a7 7 0 0 1 14 0" fill="none" stroke="' + STRAIN_PALETTE.cream + '" stroke-width="1.6"/><rect x="6.6" y="11.5" width="10.8" height="7.4" rx="1.4" fill="' + VALE.moss + '"/><path d="M5.4 11.5 12 6.4l6.6 5.1z" fill="' + VALE.paleMoss + '"/><circle cx="12" cy="15.4" r="1.9" fill="' + STRAIN_PALETTE.cream + '"/><path d="M1.4 20.6h21.2" stroke="' + VALE.paleMoss + '" stroke-width="2.6" stroke-linecap="round"/>'
+    ? '<path d="M1.6 17.5a10.4 10.4 0 0 1 20.8 0" fill="none" stroke="' + STRAIN_PALETTE.brass + '" stroke-width="2.8"/><path d="M5 17.5a7 7 0 0 1 14 0" fill="none" stroke="' + STRAIN_PALETTE.cream + '" stroke-width="1.6"/><rect x="6.6" y="11.5" width="10.8" height="7.4" rx="1.4" fill="' + STRAIN_PALETTE.slate + '"/><path d="M5.4 11.5 12 6.4l6.6 5.1z" fill="' + STRAIN_PALETTE.copper + '"/><circle cx="12" cy="15.4" r="1.9" fill="' + STRAIN_PALETTE.cream + '"/><path d="M1.4 20.6h21.2" stroke="' + STRAIN_PALETTE.brass + '" stroke-width="2.6" stroke-linecap="round"/>'
     : '<path d="M6.9 6 4.6 4 4.6 8zM14.9 5 12.6 3l0 4zM21.4 8.6 19.1 6.6l0 4zM5.6 12.6 3.3 10.6l0 4zM13.6 11.6l-2.3-2 0 4zM19 12.8l-2.3-2 0 4zM8.6 18.4l-2.3-2 0 4zM16.6 18.8l-2.3-2 0 4z" fill="' + STRAIN_PALETTE.enemy + '"/><path d="M10.9 4.6 8.6 2.6l0 4zM17.9 13.4l-2.3-2 0 4zM12.6 17.2l-2.3-2 0 4z" fill="' + STRAIN_PALETTE.emberOrange + '"/>';
   return '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' + glyph + '</svg>';
 }
@@ -452,17 +484,17 @@ export function doctrineBannerSvg(doctrine: DoctrineId): string {
   const d = DOCTRINE_BY_ID[doctrine];
   return '<svg viewBox="0 0 340 84" fill="none" aria-hidden="true">'
     + '<rect x="1" y="1" width="338" height="82" rx="12" fill="' + STRAIN_PALETTE.panel
-    + '" stroke="' + STRAIN_PALETTE.panelEdge + '" stroke-width="2.4"/>'
+    + '" stroke="' + STRAIN_PALETTE.brass + '" stroke-width="2.6"/>'
     + '<path d="M1 13 9 1h8L9 83H1z" fill="' + d.accent + '"/>'
-    + '<circle cx="52" cy="42" r="30" fill="' + VALE.deepMoss + '" stroke="' + d.accent
+    + '<circle cx="52" cy="42" r="30" fill="' + STRAIN_PALETTE.iron + '" stroke="' + d.accent
     + '" stroke-width="2.4"/>'
     + '<g transform="translate(29 19) scale(1.917)">' + doctrineIconSvg(doctrine)
       .replace('<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">', '').replace('</svg>', '')
     + '</g>'
-    + '<text x="96" y="26" fill="' + VALE.muted + '" font-family="system-ui, sans-serif" font-size="11" font-weight="700">ENEMY DOCTRINE</text>'
-    + '<text x="95" y="54" fill="' + STRAIN_PALETTE.cream + '" font-family="system-ui, sans-serif" font-size="27" font-weight="800">'
+    + '<text x="96" y="26" fill="' + STRAIN_PALETTE.stoneLight + '" font-family="system-ui, sans-serif" font-size="11" font-weight="700">ENEMY DOCTRINE</text>'
+    + '<text x="95" y="54" fill="' + STRAIN_PALETTE.parchment + '" font-family="system-ui, sans-serif" font-size="27" font-weight="800">'
     + d.name.toUpperCase() + '</text>'
-    + '<text x="96" y="72" fill="' + VALE.muted + '" font-family="system-ui, sans-serif" font-size="11.5" font-weight="600">'
+    + '<text x="96" y="72" fill="' + STRAIN_PALETTE.stoneLight + '" font-family="system-ui, sans-serif" font-size="11.5" font-weight="600">'
     + d.role + '</text></svg>';
 }
 

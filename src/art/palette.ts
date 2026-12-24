@@ -35,6 +35,10 @@ export const VALE = {
   gloamViolet: '#8a5fc0', panel: '#12241c', panelEdge: '#2f5d46',
   textCream: '#f2ead8', muted: '#b8c4b0', danger: '#d9534f', confirm: '#57b368',
   player: '#2ea36b', enemy: '#c93b2a',
+  /* Atlantis-tech steampunk additions (Navi sheets, Joseph-approved style guide) */
+  brass: '#b08a3e', brassBright: '#e6c56a', copper: '#9a5a34',
+  crystal: '#39d5c0', crystalDeep: '#147d78', stoneLight: '#c9c2a8',
+  slate: '#46545a', iron: '#333b42', parchment: '#e8dcc0',
 } as const;
 
 export const BASE = VALE.deepMoss;
@@ -45,9 +49,9 @@ export const CYAN = VALE.wardCyan;
 /* Tael team colours: Vale teal-green + gold trim; Gloam ember + char trim. */
 export const TEAM: [TeamArt, TeamArt] = [
   { id: 0, main: VALE.player, bright: VALE.brightGold, dark: VALE.moss, body: VALE.deepMoss,
-    trim: VALE.valeGold, core: VALE.brightGold, fx: VALE.valeGold, fxBright: VALE.brightGold, name: 'Vale' },
+    trim: VALE.brass, core: VALE.crystal, fx: VALE.valeGold, fxBright: VALE.brightGold, name: 'Vale' },
   { id: 1, main: VALE.enemy, bright: VALE.emberOrange, dark: VALE.rust, body: VALE.char,
-    trim: VALE.char, core: VALE.emberOrange, fx: VALE.enemy, fxBright: VALE.emberOrange, name: 'Gloam' },
+    trim: VALE.copper, core: VALE.emberOrange, fx: VALE.enemy, fxBright: VALE.emberOrange, name: 'Gloam' },
 ];
 export const TEAM_ART: Record<Team, TeamArt> = { 0: TEAM[0], 1: TEAM[1] };
 
@@ -90,6 +94,9 @@ export const WORLD = {
   blastRim: 0xffe3ad,
   repairMote: 0xb8ffe0,
   patchInner: 0xb7e06a,
+  brass: 0xb08a3e, brassBright: 0xe6c56a, copper: 0x9a5a34,
+  crystal: 0x39d5c0, crystalDeep: 0x147d78, stoneLight: 0xc9c2a8,
+  slate: 0x46545a, iron: 0x333b42, parchment: 0xe8dcc0,
 } as const;
 
 export const TEAM_MAIN: [number, number] = [WORLD.player, WORLD.enemy];
