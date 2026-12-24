@@ -1,4 +1,16 @@
-import type { BuildingDef, BuildingKind, Cost, Difficulty, Team, UnitDef, UnitKind } from './types';
+import type {
+  BuildingDef,
+  BuildingKind,
+  Cost,
+  Difficulty,
+  DoctrineId,
+  EliteKind,
+  HollowVariant,
+  Strain,
+  Team,
+  UnitDef,
+  UnitKind,
+} from './types';
 
 export const TEAM_COLORS: Record<Team, { primary: string; bright: string; dark: string; glow: string; num: number }> = {
   0: { primary: '#23d8b4', bright: '#8cffdf', dark: '#0c6f66', glow: 'rgba(57, 240, 204, 0.55)', num: 0x2fe6c4 },
@@ -20,17 +32,17 @@ export const DIFFICULTY_META: Record<Difficulty, { name: string; tag: string; de
   easy: {
     name: 'Easy',
     tag: 'FOR NEW COMMANDERS',
-    desc: 'Small, slow attack waves. The Crimson AI expands late and builds few defenses.',
+    desc: 'Bulwark Gloam: a gentle turtle. Small, slow waves that mostly answer your pushes, late expansion and few defenses.',
   },
   normal: {
     name: 'Normal',
     tag: 'FAIR FIGHT',
-    desc: 'The Crimson AI grows its economy, defends its base, and sends steady waves.',
+    desc: 'Steward Gloam: balanced growth of economy, army and defense. Fair first waves and steady pressure.',
   },
   hard: {
     name: 'Hard',
-    tag: 'BIG WAVES',
-    desc: 'Fast expansion, extra factories, more defenses, and much bigger attack waves.',
+    tag: 'REAVER RUSH',
+    desc: 'Reaver Gloam: fast early raids on your workers, extra factories, more defenses and big waves.',
   },
 };
 
@@ -236,7 +248,7 @@ export const UNIT_DEFS: Record<Exclude<UnitKind, 'commander'>, UnitDef> = {
     kind: 'builder',
     name: 'Sapper Engineer',
     role: 'FIELD BUILDER · RECLAIM',
-    desc: 'Builds every structure except a Land Factory, far from the Commander. Reclaims wrecks for Mass.',
+    desc: 'Builds every structure except a Land Factory, far from the Commander. Reclaims wrecks for Iron.',
     cost: { mass: 70, energy: 45 },
     buildTime: 8,
     hp: 240,
@@ -341,9 +353,9 @@ export const UNIT_DEFS: Record<Exclude<UnitKind, 'commander'>, UnitDef> = {
 export const BUILDING_DEFS: Record<BuildingKind, BuildingDef> = {
   extractor: {
     kind: 'extractor',
-    name: 'Mass Extractor',
-    role: 'ECONOMY · MASS',
-    desc: 'Must be placed on an amber mass deposit. Makes +4 mass/s, or +6 on a rich deposit.',
+    name: 'Iron Extractor',
+    role: 'ECONOMY · IRON',
+    desc: 'Must be placed on an amber iron deposit. Makes +4 Iron/s, or +6 on a rich deposit.',
     cost: { mass: 80, energy: 15 },
     buildTime: 8,
     hp: 520,
@@ -353,8 +365,8 @@ export const BUILDING_DEFS: Record<BuildingKind, BuildingDef> = {
   extractor2: {
     kind: 'extractor2',
     name: 'Deep Extractor',
-    role: 'TIER 2 · RICH MASS',
-    desc: 'Tier-2 extractor. Must be placed on a free rich deposit. Makes +15 mass/s.',
+    role: 'TIER 2 · RICH IRON',
+    desc: 'Tier-2 extractor. Must be placed on a free rich deposit. Makes +15 Iron/s.',
     cost: { mass: 140, energy: 100 },
     buildTime: 14,
     hp: 800,
@@ -364,9 +376,9 @@ export const BUILDING_DEFS: Record<BuildingKind, BuildingDef> = {
   },
   generator: {
     kind: 'generator',
-    name: 'Energy Generator',
-    role: 'ECONOMY · ENERGY',
-    desc: 'Makes +9 energy/s anywhere. Place it on a glowing blue vent for +18 energy/s.',
+    name: 'Ley Generator',
+    role: 'ECONOMY · LEY',
+    desc: 'Makes +9 Ley/s anywhere. Place it on a glowing violet ley vent for +18 Ley/s.',
     cost: { mass: 60, energy: 15 },
     buildTime: 7,
     hp: 430,
@@ -375,9 +387,9 @@ export const BUILDING_DEFS: Record<BuildingKind, BuildingDef> = {
   },
   energyStorage: {
     kind: 'energyStorage',
-    name: 'Energy Bank',
-    role: 'STORAGE · ENERGY',
-    desc: 'Adds +600 to your Energy storage cap so income is not wasted.',
+    name: 'Ley Bank',
+    role: 'STORAGE · LEY',
+    desc: 'Adds +600 to your Ley storage cap so income is not wasted.',
     cost: { mass: 70, energy: 25 },
     buildTime: 7,
     hp: 460,
@@ -387,9 +399,9 @@ export const BUILDING_DEFS: Record<BuildingKind, BuildingDef> = {
   },
   massStorage: {
     kind: 'massStorage',
-    name: 'Mass Vault',
-    role: 'STORAGE · MASS',
-    desc: 'Adds +400 to your Mass storage cap so income is not wasted.',
+    name: 'Iron Vault',
+    role: 'STORAGE · IRON',
+    desc: 'Adds +400 to your Iron storage cap so income is not wasted.',
     cost: { mass: 65, energy: 35 },
     buildTime: 8,
     hp: 520,
@@ -511,9 +523,234 @@ export function unitDef(kind: UnitKind): UnitDef {
 }
 
 export function formatCost(cost: Cost): string {
-  return `${cost.mass}M · ${cost.energy}E`;
+  return `${cost.mass} I · ${cost.energy} L`;
 }
 
 export function formatRate(value: number): string {
   return value >= 100 ? value.toFixed(0) : value.toFixed(1);
 }
+
+
+// ---------------------------------------------------------------------------
+// GLOAM (enemy faction) DATA — Area 3: strains, Hollow variants, elites, boss, doctrines
+// All values here are pure data; the simulation and AI read them deterministically.
+// ---------------------------------------------------------------------------
+
+export interface StrainDef {
+  id: Strain;
+  name: string;
+  /** Art family used for the strain tell (Bogey v3). */
+  art: string;
+  role: string;
+  desc: string;
+  hpMul: number;
+  speedMul: number;
+  damageMul: number;
+  rangeMul: number;
+  /** Flat damage removed from each hit (Thornback). Halved while the shell is cracked (<= 50% HP). */
+  flatArmor: number;
+  /** Seconds of glowing charge telegraph before each shot (Ember-Eye = 1.2s; 0 = none). */
+  chargeTime: number;
+  /** Seconds of pause before the first strike once a target is in range (Husk = 0.6s). */
+  strikePause: number;
+}
+
+// Intro order: Speed first, Range second, Armor last (the hardest to break with a straight push).
+export const STRAIN_ORDER: Strain[] = ['husk', 'embereye', 'thornback'];
+
+export const STRAINS: Record<Strain, StrainDef> = {
+  husk: {
+    id: 'husk',
+    name: 'Husk',
+    art: 'hollow-husk',
+    role: 'SPEED STRAIN',
+    desc: 'Pale, lean and fast. Fragile, but runs at workers and ranged units. Pauses 0.6s before its first strike.',
+    hpMul: 0.7,
+    speedMul: 1.65,
+    damageMul: 0.85,
+    rangeMul: 1,
+    flatArmor: 0,
+    chargeTime: 0,
+    strikePause: 0.6,
+  },
+  thornback: {
+    id: 'thornback',
+    name: 'Thornback',
+    art: 'thornback',
+    role: 'ARMOR STRAIN',
+    desc: 'Bulky and plated. Slow, with flat armor that halves at 50% health when the shell cracks. Marches at buildings first.',
+    hpMul: 1.9,
+    speedMul: 0.62,
+    damageMul: 1.15,
+    rangeMul: 1,
+    flatArmor: 4,
+    chargeTime: 0,
+    strikePause: 0,
+  },
+  embereye: {
+    id: 'embereye',
+    name: 'Ember-Eye',
+    art: 'ember-eye',
+    role: 'RANGE STRAIN',
+    desc: 'Long optics, long range (x1.5). Every shot glows for a 1.2s charge before it fires.',
+    hpMul: 0.85,
+    speedMul: 0.9,
+    damageMul: 1,
+    rangeMul: 1.5,
+    flatArmor: 0,
+    chargeTime: 1.2,
+    strikePause: 0,
+  },
+};
+
+export interface HollowVariantDef {
+  id: HollowVariant;
+  name: string;
+  desc: string;
+  hpMul: number;
+  speedMul: number;
+  damageMul: number;
+  rangeMul: number;
+  /** Cantor: radius and speed bonus of the pack aura (does not stack). */
+  auraRadius: number;
+  auraSpeed: number;
+  /** Brute: seconds of telegraph before a building slam (0 = no slam). */
+  slamTelegraph: number;
+  slamCooldown: number;
+  slamMul: number;
+  slamSplash: number;
+  /** Spitter: keeps its distance (kites) while its weapon is reloading. */
+  kites: boolean;
+}
+
+/** Hollow variants: enemy units only. Base stats are 1.00 ('none'). */
+export const HOLLOW_VARIANTS: Record<HollowVariant, HollowVariantDef> = {
+  none: { id: 'none', name: 'Gloam', desc: '', hpMul: 1, speedMul: 1, damageMul: 1, rangeMul: 1, auraRadius: 0, auraSpeed: 1, slamTelegraph: 0, slamCooldown: 0, slamMul: 1, slamSplash: 0, kites: false },
+  husk: { id: 'husk', name: 'Hollow Husk', desc: 'Slow soak. 1.4x health, slower.', hpMul: 1.4, speedMul: 0.85, damageMul: 1, rangeMul: 1, auraRadius: 0, auraSpeed: 1, slamTelegraph: 0, slamCooldown: 0, slamMul: 1, slamSplash: 0, kites: false },
+  skitter: { id: 'skitter', name: 'Hollow Skitter', desc: 'Fragile flanker. 0.6x health, 1.5x speed. Comes in flank pairs.', hpMul: 0.6, speedMul: 1.5, damageMul: 1, rangeMul: 1, auraRadius: 0, auraSpeed: 1, slamTelegraph: 0, slamCooldown: 0, slamMul: 1, slamSplash: 0, kites: false },
+  spitter: { id: 'spitter', name: 'Hollow Spitter', desc: 'Medium range (+15%). Kites back while reloading.', hpMul: 0.9, speedMul: 0.95, damageMul: 1, rangeMul: 1.15, auraRadius: 0, auraSpeed: 1, slamTelegraph: 0, slamCooldown: 0, slamMul: 1, slamSplash: 0, kites: true },
+  cantor: { id: 'cantor', name: 'Hollow Cantor', desc: 'Pack caller. +15% speed to Gloam inside its 240px ring. Does not stack. Kill it first.', hpMul: 1, speedMul: 1, damageMul: 1, rangeMul: 1, auraRadius: 240, auraSpeed: 1.15, slamTelegraph: 0, slamCooldown: 0, slamMul: 1, slamSplash: 0, kites: false },
+  brute: { id: 'brute', name: 'Hollow Brute', desc: '2.6x health. Slams buildings with a telegraphed blow.', hpMul: 2.6, speedMul: 0.72, damageMul: 1.15, rangeMul: 1, auraRadius: 0, auraSpeed: 1, slamTelegraph: 1.0, slamCooldown: 3.2, slamMul: 1.6, slamSplash: 64, kites: false },
+};
+
+/** Which Hollow variant each enemy production kind becomes (builder stays builder). */
+export const HOLLOW_BY_KIND: Partial<Record<UnitKind, HollowVariant>> = {
+  scout: 'skitter',
+  raider: 'cantor',
+  tank: 'husk',
+  rocket: 'spitter',
+  swarm: 'skitter',
+  heavy: 'brute',
+  artillery: 'spitter',
+  airscout: 'spitter',
+  missile: 'spitter',
+  siege: 'brute',
+};
+
+export interface EliteDef {
+  id: EliteKind;
+  name: string;
+  desc: string;
+  hpMul: number;
+  /** Aura radius (Mend pulse). */
+  auraRadius: number;
+  /** Mend: seconds between pulses and fraction of max HP healed per pulse. */
+  pulseInterval: number;
+  pulseFrac: number;
+  /** Drain: Ley removed per hit and the per-second cap per Drain unit. */
+  drainPerHit: number;
+  drainPerSecCap: number;
+  /** Drain: flees when health drops to this fraction. */
+  fleeAt: number;
+}
+
+export const ELITE_KINDS: EliteKind[] = ['blight', 'mend', 'drain'];
+
+export const ELITES: Record<EliteKind, EliteDef> = {
+  blight: { id: 'blight', name: 'Blight', desc: 'Thorn crown. On death leaves a patch for 6s that burns your units and halves their healing. Patches do not stack.', hpMul: 2.5, auraRadius: 0, pulseInterval: 0, pulseFrac: 0, drainPerHit: 0, drainPerSecCap: 0, fleeAt: 0 },
+  mend: { id: 'mend', name: 'Mend', desc: 'Pulses +4% health to nearby Gloam every 3s. Never heals itself or the Tide Leviathan.', hpMul: 2.5, auraRadius: 260, pulseInterval: 3, pulseFrac: 0.04, drainPerHit: 0, drainPerSecCap: 0, fleeAt: 0 },
+  drain: { id: 'drain', name: 'Drain', desc: 'Violet tendrils. Each hit drains a little Ley only (never Iron). Flees at 30% health.', hpMul: 2.5, auraRadius: 0, pulseInterval: 0, pulseFrac: 0, drainPerHit: 3, drainPerSecCap: 12, fleeAt: 0.3 },
+};
+
+/** Blight death patch: 6s, damage over time, healing halved, never stacks. */
+export const BLIGHT_PATCH = {
+  radius: 96,
+  duration: 6,
+  dps: 7,
+  healMul: 0.5,
+  maxPatches: 12,
+};
+
+/** Per-wave mix caps (fraction of a wave) for the three specialist Hollow roles. */
+export const WAVE_MIX_CAPS = {
+  speed: 0.4,
+  armor: 0.25,
+  range: 0.3,
+} as const;
+
+/** Tide Leviathan boss. HP = Heavy 920 x Armor Gloam 1.90 x 18 = 31,464. */
+export const BOSS_DEF = {
+  name: 'Tide Leviathan',
+  kind: 'siege' as UnitKind,
+  /** 18x an Armor Gloam (Armor Gloam reference = Bastion Heavy 920 HP x 1.90 = 1748). */
+  hp: Math.round(UNIT_DEFS.heavy.hp * STRAINS.thornback.hpMul * 18),
+  speedRef: UNIT_DEFS.heavy.speed,
+  speedMul: 0.45,
+  radius: 48,
+  range: 255,
+  damage: 96,
+  splash: 72,
+  cooldown: 2.6,
+  /** Solo matches on Normal and Hard spawn it at 7:00 on the battle clock. */
+  spawnTime: 420,
+  enrageSpeedMul: 1.25,
+  enrageCooldownMul: 0.75,
+  swipe: { interval: 6, telegraph: 1.2, radius: 155, arc: 2.1, damage: 85 },
+  core: { open: 8, reopenEvery: 18 },
+  summon: { count: 4, kinds: ['scout', 'scout', 'raider', 'swarm'] as UnitKind[] },
+  lane: { interval: 8, telegraph: 1.5, length: 440, width: 112, damage: 55, push: 150 },
+} as const;
+
+export interface DoctrineDef {
+  id: DoctrineId;
+  name: string;
+  tag: string;
+  desc: string;
+  weights: { economy: number; army: number; defense: number };
+  /** Units in a wave fall back to base to heal below this health fraction. */
+  retreatAt: number;
+}
+
+/** AI doctrines (Area 3). Normal = Steward, Easy = Bulwark (gentle), Hard = Reaver. */
+export const DOCTRINES: Record<DoctrineId, DoctrineDef> = {
+  steward: {
+    id: 'steward',
+    name: 'Steward',
+    tag: 'BALANCED',
+    desc: 'Steward: balanced economy, army and defense. Expands, defends its base and retreats at 40% health.',
+    weights: { economy: 0.45, army: 0.35, defense: 0.2 },
+    retreatAt: 0.4,
+  },
+  bulwark: {
+    id: 'bulwark',
+    name: 'Bulwark',
+    tag: 'TURTLE',
+    desc: 'Bulwark: builds towers first and holds its ground. Counterattacks only.',
+    weights: { economy: 0.25, army: 0.3, defense: 0.45 },
+    retreatAt: 0.5,
+  },
+  reaver: {
+    id: 'reaver',
+    name: 'Reaver',
+    tag: 'RUSH',
+    desc: 'Reaver: fast early raids with Skitters and Husk runners at your workers. Retreats at 25% health.',
+    weights: { economy: 0.15, army: 0.7, defense: 0.15 },
+    retreatAt: 0.25,
+  },
+};
+
+export const DOCTRINE_BY_DIFFICULTY: Record<Difficulty, DoctrineId> = {
+  easy: 'bulwark',
+  normal: 'steward',
+  hard: 'reaver',
+};

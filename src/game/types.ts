@@ -1,6 +1,14 @@
 export type Team = 0 | 1;
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export type MapId = 'ashfall-basin' | 'rift-narrows';
+/** Gloam strain: one per match, enemy only. husk = Speed, thornback = Armor, embereye = Range. */
+export type Strain = 'husk' | 'thornback' | 'embereye';
+/** Gloam elite kinds carried by enemy waves. */
+export type EliteKind = 'blight' | 'mend' | 'drain';
+/** Hollow variant on enemy units (base stats = 1.00 for 'none'). */
+export type HollowVariant = 'none' | 'husk' | 'skitter' | 'spitter' | 'cantor' | 'brute';
+/** AI doctrine: Steward (Normal), Bulwark (Easy), Reaver (Hard). */
+export type DoctrineId = 'steward' | 'bulwark' | 'reaver';
 
 export type BuildingKind =
   | 'extractor'
@@ -100,11 +108,81 @@ export type Order =
   | { type: 'attack'; targetId: number }
   | { type: 'reclaim'; wreckId: number };
 
+/** Telegraphed wind-up drawn on the ground by the renderer. */
+export interface Telegraph {
+  kind: 'charge' | 'slam' | 'swipe' | 'lane';
+  /** Elapsed seconds. */
+  t: number;
+  /** Total seconds. */
+  dur: number;
+  /** Facing / direction of the attack. */
+  angle: number;
+  /** World anchor for slam / swipe / lane telegraphs. */
+  x?: number;
+  y?: number;
+  radius?: number;
+  length?: number;
+  width?: number;
+  targetId?: number | null;
+}
+
+/** Blight elite death patch: damages player units over time and halves healing. */
+export interface BlightPatch {
+  id: number;
+  team: Team;
+  x: number;
+  y: number;
+  radius: number;
+  ttl: number;
+  maxTtl: number;
+}
+
+/** Tide Leviathan state for HUD boss bar and renderer. */
+export interface BossState {
+  active: boolean;
+  spawned: boolean;
+  id: number | null;
+  name: string;
+  phase: 1 | 2 | 3;
+  hp: number;
+  maxHp: number;
+  /** Seconds the chest core stays open for double damage (0 = closed). */
+  coreOpen: number;
+  abilityCount: number;
+}
+
 export interface Unit {
   id: number;
   team: Team;
   kind: UnitKind;
   def: UnitDef;
+  /** Gloam Hollow variant (enemy only; 'none' for the player and builders). */
+  variant: HollowVariant;
+  /** Gloam strain active on this unit (enemy combat units only). */
+  strain: Strain | null;
+  /** Elite kind carried by this enemy unit, or null. */
+  elite: EliteKind | null;
+  /** Tide Leviathan boss flag. */
+  isBoss: boolean;
+  /** Active telegraph/charge wind-up, or null. */
+  telegraph: Telegraph | null;
+  /** Boss chest core: seconds it stays open for double damage. */
+  coreOpen: number;
+  /** Husk strike pause: -1 = not armed yet, >0 = seconds left before first strike. */
+  strikePause: number;
+  /** Drain elite flees at 30% health. */
+  fleeing: boolean;
+  /** Mend elite pulse timer (seconds to next pulse). */
+  healTimer: number;
+  /** Brute slam / boss ability timer. */
+  slamTimer: number;
+  /** Drain elite: Ley drained in the current 1s window and its timer. */
+  drainBudget: number;
+  drainTimer: number;
+  /** Boss enrage (phase 3). */
+  enraged: boolean;
+  /** Set by the AI/sim when a unit is falling back to base to heal. */
+  retreating: boolean;
   x: number;
   y: number;
   radius: number;
@@ -192,6 +270,10 @@ export interface Projectile {
   age: number;
   duration: number;
   dead: boolean;
+  /** Attacker unit id when fired by a unit (for Drain elites). */
+  attackerId?: number;
+  /** Ley drained from the victim on hit (Drain elite). */
+  drain?: number;
 }
 
 export interface ResourceNode {
@@ -270,7 +352,18 @@ export type SimEvent =
   | { type: 'reclaimed'; team: Team; x: number; y: number; mass: number }
   | { type: 'underAttack'; team: Team; x: number; y: number }
   | { type: 'commanderDown'; team: Team; x: number; y: number }
-  | { type: 'notice'; team: Team; text: string; tone: 'info' | 'warn' | 'good' };
+  | { type: 'notice'; team: Team; text: string; tone: 'info' | 'warn' | 'good' }
+  // --- Gloam (enemy) events ---
+  | { type: 'gloamStrain'; team: Team; strain: Strain; name: string; role: string; desc: string }
+  | { type: 'doctrine'; team: Team; doctrine: DoctrineId; name: string; tag: string; desc: string }
+  | { type: 'eliteSpawn'; team: Team; id: number; elite: EliteKind; x: number; y: number }
+  | { type: 'healPulse'; team: Team; x: number; y: number; radius: number }
+  | { type: 'blightPatch'; team: Team; x: number; y: number; radius: number; duration: number }
+  | { type: 'drain'; team: Team; x: number; y: number; amount: number }
+  | { type: 'bossSpawn'; team: Team; id: number; name: string; x: number; y: number }
+  | { type: 'bossPhase'; team: Team; phase: 1 | 2 | 3; x: number; y: number; name: string }
+  | { type: 'bossCore'; team: Team; open: boolean; x: number; y: number }
+  | { type: 'bossDown'; team: Team; x: number; y: number; name: string };
 
 export const TEAM_PLAYER: Team = 0;
 export const TEAM_ENEMY: Team = 1;

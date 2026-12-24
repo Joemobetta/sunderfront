@@ -14,15 +14,15 @@ export interface MapInfo {
 export const MAP_LIST: MapInfo[] = [
   {
     id: 'ashfall-basin',
-    name: 'Ashfall Basin',
-    landscape: 'OPEN BASIN',
-    desc: 'Open lanes, a rich centre deposit and wide flanks.',
+    name: 'Ashen Vale',
+    landscape: 'EMBERS + ASH',
+    desc: 'Grey-green ash fields, dead white trees and ember cracks in the centre.',
   },
   {
     id: 'rift-narrows',
-    name: 'Rift Narrows',
-    landscape: 'WATER + CLIFFS',
-    desc: 'A central water rift, cliff ridges and narrow chokepoints.',
+    name: 'The Riftmere',
+    landscape: 'LEY RIFT + TIDE-GATES',
+    desc: 'A lake split by a violet ley rift, with brass tide-gates as chokepoints.',
   },
 ];
 
@@ -43,7 +43,7 @@ function mirror(x: number, y: number): [number, number] {
 }
 
 /**
- * Ashfall Basin: a 180-degree symmetric 1v1 map.
+ * Ashen Vale (id ashfall-basin): a 180-degree symmetric 1v1 map.
  * Both bases have three nearby mass deposits and two energy vents.
  * The centre holds a rich deposit and several contested expansions.
  */
@@ -110,8 +110,8 @@ function createAshfallBasin(): MapData {
 
   return {
     id: 'ashfall-basin',
-    name: 'Ashfall Basin',
-    tagline: 'OPEN BASIN · RICH CENTRE',
+    name: 'Ashen Vale',
+    tagline: 'ASHEN VALE · EMBER CRACKS',
     width: MAP_WIDTH,
     height: MAP_HEIGHT,
     nodes,
@@ -124,7 +124,7 @@ function createAshfallBasin(): MapData {
 }
 
 /**
- * Rift Narrows: a 180-degree symmetric 1v1 map with a diagonal water rift
+ * The Riftmere (id rift-narrows): a 180-degree symmetric 1v1 map with a diagonal water rift
  * through the middle, cliff ridges and two narrow chokepoint lanes. Air units
  * cross the water and cliffs; ground forces must use the lanes.
  */
@@ -197,8 +197,8 @@ function createRiftNarrows(): MapData {
 
   return {
     id: 'rift-narrows',
-    name: 'Rift Narrows',
-    tagline: 'WATER RIFT · CLIFF CHOKEPOINTS',
+    name: 'The Riftmere',
+    tagline: 'RIFT MERE · LEY RIFT',
     width: MAP_WIDTH,
     height: MAP_HEIGHT,
     nodes,

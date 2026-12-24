@@ -1,18 +1,32 @@
 import {
+  BLIGHT_PATCH,
+  BOSS_DEF,
   BUILDING_DEFS,
   COMMANDER_DEF,
+  DOCTRINES,
   ECONOMY,
+  ELITES,
+  HOLLOW_BY_KIND,
+  HOLLOW_VARIANTS,
   PDD_STATS,
   RECLAIM,
   REPAIR_STATS,
+  STRAINS,
+  STRAIN_ORDER,
   TURRET_STATS,
   unitDef,
+  type DoctrineDef,
 } from './defs';
 import { createMapData, DEFAULT_MAP_ID, MAP_HEIGHT, MAP_WIDTH } from './map';
 import type {
+  BlightPatch,
   Blueprint,
+  BossState,
   Building,
   BuildingKind,
+  Difficulty,
+  EliteKind,
+  HollowVariant,
   MapData,
   MapId,
   Order,
@@ -21,6 +35,7 @@ import type {
   Projectile,
   ResourceNode,
   SimEvent,
+  Strain,
   Team,
   Unit,
   UnitDef,
@@ -54,6 +69,21 @@ export interface PlaceOutcome {
   blueprint: Blueprint | null;
   reason: string;
 }
+
+/** Extra options when spawning a unit (Gloam variants, elites, boss, summons). */
+export interface SpawnOptions {
+  variant?: HollowVariant;
+  /** null = no strain; undefined = automatic (enemy combat units get the match strain). */
+  strain?: Strain | null;
+  elite?: EliteKind | null;
+  isBoss?: boolean;
+  /** Boss summon: counted as a Speed Gloam and removed when the boss dies. */
+  bossSummon?: boolean;
+  /** Skip the strain system entirely (used by the boss itself). */
+  noStrain?: boolean;
+}
+
+export type TargetPreference = 'balanced' | 'preferBuildings' | 'preferSquishy';
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -113,6 +143,19 @@ export class Simulation {
   time = 0;
   nextId = 1;
   result: { winner: Team; reason: string } | null = null;
+  /** Gloam strain for this match (enemy only). Chosen deterministically from the seed + map. */
+  readonly strain: Strain;
+  /** AI doctrine shown at match start. Defaults to Steward; the AI controller sets it for the difficulty. */
+  doctrine: DoctrineDef;
+  /** True once a solo AI controller is driving team 1 (boss spawns only in solo). */
+  aiControlled = false;
+  /** Difficulty of the solo AI once known ('easy' | 'normal' | 'hard'). */
+  soloDifficulty: Difficulty | null = null;
+  /** Tide Leviathan state for the HUD boss bar and renderer. */
+  boss: BossState;
+  /** Active Blight elite death patches. */
+  patches: BlightPatch[] = [];
+  private bossMinionIds: number[] = [];
   private pendingResult: { winner: Team; timer: number } | null = null;
   private entities = new Map<number, Unit | Building>();
   private unitGrid = new Map<number, Unit[]>();
@@ -126,12 +169,31 @@ export class Simulation {
     this.seed = seed >>> 0;
     this.mapId = mapId;
     this.map = createMapData(mapId);
-    this.players = [makePlayer(0, names?.[0] ?? 'Vanguard'), makePlayer(1, names?.[1] ?? 'Crimson AI')];
+    // One enemy strain per match, deterministic from the shared seed (+ map salt).
+    // Seed 0 (default solo) gives Husk on Ashen Vale and Thornback on The Riftmere;
+    // pass a varied seed in solo to rotate strains per match.
+    const mapSalt = mapId === 'rift-narrows' ? 1 : 0;
+    this.strain = STRAIN_ORDER[(this.seed + mapSalt) % STRAIN_ORDER.length];
+    this.doctrine = DOCTRINES.steward;
+    this.boss = {
+      active: false,
+      spawned: false,
+      id: null,
+      name: BOSS_DEF.name,
+      phase: 1,
+      hp: 0,
+      maxHp: BOSS_DEF.hp,
+      coreOpen: 0,
+      abilityCount: 0,
+    };
+    this.players = [makePlayer(0, names?.[0] ?? 'Vanguard'), makePlayer(1, names?.[1] ?? 'Gloam AI')];
     this.spawnCommander(0);
     this.spawnCommander(1);
     this.recomputeIncome(0);
     this.recomputeIncome(1);
     this.rebuildGrid();
+    const sd = STRAINS[this.strain];
+    this.events.push({ type: 'gloamStrain', team: 1, strain: this.strain, name: sd.name, role: sd.role, desc: sd.desc });
   }
 
   // ---------------------------------------------------------------------------
@@ -209,19 +271,48 @@ export class Simulation {
     return unit;
   }
 
-  private createUnit(team: Team, kind: UnitKind, x: number, y: number, facing = 0): Unit {
+  private createUnit(team: Team, kind: UnitKind, x: number, y: number, facing = 0, opts?: SpawnOptions): Unit {
     const def = unitDef(kind);
     const id = this.nextId++;
+    const isBoss = !!opts?.isBoss;
+    const enemyCombat = team === 1 && kind !== 'commander' && kind !== 'builder' && !isBoss;
+    let variant: HollowVariant = opts?.variant ?? 'none';
+    if (!opts?.variant && enemyCombat) variant = HOLLOW_BY_KIND[kind] ?? 'none';
+    let strain: Strain | null = null;
+    if (isBoss || opts?.noStrain) strain = null;
+    else if (opts?.strain !== undefined) strain = opts.strain;
+    else if (enemyCombat) strain = this.strain;
+    if (variant === 'none' && opts?.bossSummon) variant = 'skitter';
+    const vd = HOLLOW_VARIANTS[variant];
+    const sd = strain ? STRAINS[strain] : null;
+    const elite = opts?.elite ?? null;
+    const eliteMul = elite ? ELITES[elite].hpMul : 1;
+    const maxHp = isBoss ? BOSS_DEF.hp : def.hp * vd.hpMul * (sd ? sd.hpMul : 1) * eliteMul;
+    const radius = isBoss ? BOSS_DEF.radius : def.radius;
     const unit: Unit = {
       id,
       team,
       kind,
       def,
-      x: clamp(x, def.radius + 8, MAP_WIDTH - def.radius - 8),
-      y: clamp(y, def.radius + 8, MAP_HEIGHT - def.radius - 8),
-      radius: def.radius,
-      hp: def.hp,
-      maxHp: def.hp,
+      variant,
+      strain,
+      elite,
+      isBoss,
+      telegraph: null,
+      coreOpen: 0,
+      strikePause: strain === 'husk' && !isBoss ? -1 : 0,
+      fleeing: false,
+      healTimer: elite === 'mend' ? ELITES.mend.pulseInterval : 0,
+      slamTimer: isBoss ? 4 : 0,
+      drainBudget: 0,
+      drainTimer: 0,
+      enraged: false,
+      retreating: false,
+      x: clamp(x, radius + 8, MAP_WIDTH - radius - 8),
+      y: clamp(y, radius + 8, MAP_HEIGHT - radius - 8),
+      radius,
+      hp: maxHp,
+      maxHp,
       facing,
       aimAngle: facing,
       order: { type: 'idle' },
@@ -237,6 +328,92 @@ export class Simulation {
     this.units.push(unit);
     this.entities.set(id, unit);
     return unit;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Gloam stats (Hollow variants + strain + auras + boss)
+  // ---------------------------------------------------------------------------
+
+  /** +15% speed from the nearest living Hollow Cantor on the same team (never stacks). */
+  private cantorAura(u: Unit): number {
+    if (u.team !== 1 || u.isBoss || u.kind === 'builder' || u.kind === 'commander') return 1;
+    let best = 1;
+    for (const c of this.units) {
+      if (c.dead || c.team !== u.team || c.variant !== 'cantor' || c.id === u.id) continue;
+      const ar = HOLLOW_VARIANTS.cantor.auraRadius;
+      if (Math.hypot(c.x - u.x, c.y - u.y) <= ar) best = Math.max(best, HOLLOW_VARIANTS.cantor.auraSpeed);
+    }
+    return best;
+  }
+
+  private speedOf(u: Unit): number {
+    const def = u.def;
+    if (u.isBoss) return BOSS_DEF.speedRef * BOSS_DEF.speedMul * (u.enraged ? BOSS_DEF.enrageSpeedMul : 1);
+    if (u.team !== 1 || u.kind === 'commander' || u.kind === 'builder') return def.speed;
+    let sp = def.speed * HOLLOW_VARIANTS[u.variant].speedMul * (u.strain ? STRAINS[u.strain].speedMul : 1);
+    sp *= this.cantorAura(u);
+    if (u.fleeing) sp *= 1.35;
+    return sp;
+  }
+
+  private rangeOf(u: Unit): number {
+    if (u.isBoss) return BOSS_DEF.range;
+    const def = u.def;
+    if (u.team !== 1 || u.kind === 'commander' || u.kind === 'builder') return def.range;
+    return def.range * HOLLOW_VARIANTS[u.variant].rangeMul * (u.strain ? STRAINS[u.strain].rangeMul : 1);
+  }
+
+  private acquireOf(u: Unit): number {
+    const def = u.def;
+    if (u.isBoss) return BOSS_DEF.range + 90;
+    const ratio = def.range > 0 ? this.rangeOf(u) / def.range : 1;
+    return def.acquireRange * ratio;
+  }
+
+  private damageOf(u: Unit): number {
+    const def = u.def;
+    if (u.isBoss) return BOSS_DEF.damage;
+    if (u.team !== 1 || u.kind === 'commander' || u.kind === 'builder') return def.damage;
+    return def.damage * HOLLOW_VARIANTS[u.variant].damageMul * (u.strain ? STRAINS[u.strain].damageMul : 1);
+  }
+
+  private cooldownOf(u: Unit): number {
+    if (u.isBoss) return BOSS_DEF.cooldown * (u.enraged ? BOSS_DEF.enrageCooldownMul : 1);
+    return u.def.cooldown;
+  }
+
+  private targetPreference(u: Unit): TargetPreference {
+    if (u.team !== 1 || u.isBoss || !u.strain || u.kind === 'builder' || u.kind === 'commander') return 'balanced';
+    if (u.strain === 'husk') return 'preferSquishy';
+    if (u.strain === 'thornback') return 'preferBuildings';
+    return 'balanced';
+  }
+
+  /** True when a player unit stands inside any Blight patch (damage and healing are affected once, never stacked). */
+  inBlightPatch(x: number, y: number, radius = 0): boolean {
+    for (const p of this.patches) {
+      if (p.ttl > 0 && Math.hypot(p.x - x, p.y - y) <= p.radius + radius) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Promote an enemy unit to a Gloam elite (HP x2.5 + aura). Called by the AI when a wave forms.
+   * Max 2 elite kinds per wave and one unit per kind are enforced by the AI; only team 1 is allowed.
+   */
+  promoteElite(unitId: number, elite: EliteKind): boolean {
+    const u = this.getUnit(unitId);
+    if (!u || u.dead || u.team !== 1 || u.isBoss || u.elite) return false;
+    if (u.kind === 'commander' || u.kind === 'builder') return false;
+    if (elite === 'mend' && (this.boss.active || this.boss.spawned)) return false;
+    u.elite = elite;
+    const mul = ELITES[elite].hpMul;
+    u.maxHp *= mul;
+    u.hp = Math.min(u.maxHp, u.hp * mul);
+    if (elite === 'mend') u.healTimer = ELITES.mend.pulseInterval;
+    if (elite === 'blight') u.variant = u.variant; // keep Hollow variant; tell comes from elite art
+    this.events.push({ type: 'eliteSpawn', team: 1, id: u.id, elite, x: u.x, y: u.y });
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -756,6 +933,7 @@ export class Simulation {
     this.rebuildGrid();
     this.updateProjectiles(dt);
     this.updateBuildingsCombat(dt);
+    this.updateGloam(dt);
     this.updateUnits(dt);
     this.cleanupDead();
 
@@ -1006,25 +1184,39 @@ export class Simulation {
 
   private inWeaponRange(unit: Unit, target: Unit | Building): boolean {
     const d = Math.hypot(target.x - unit.x, target.y - unit.y);
-    return d - target.radius * 0.55 <= unit.def.range;
+    return d - target.radius * 0.55 <= this.rangeOf(unit);
   }
 
-  private findNearestEnemy(team: Team, x: number, y: number, maxRange: number): Unit | Building | null {
+  private findNearestEnemy(
+    team: Team,
+    x: number,
+    y: number,
+    maxRange: number,
+    prefer: TargetPreference = 'balanced',
+  ): Unit | Building | null {
     let best: Unit | Building | null = null;
     let bestScore = maxRange;
     this.forEachNearbyUnit(x, y, maxRange + 24, (u) => {
       if (u.team === team || u.dead) return;
+      if (u.elite === 'drain' && u.fleeing) return;
       const d = Math.hypot(u.x - x, u.y - y) - u.radius * 0.5;
-      if (d <= maxRange && d < bestScore) {
-        bestScore = d;
+      if (d > maxRange) return;
+      // Speed strain (Husk): runs at workers and ranged units first.
+      const squishy = u.kind === 'builder' || u.def.range >= 200;
+      const score = prefer === 'preferSquishy' && squishy ? d * 0.45 : d;
+      if (score < bestScore) {
+        bestScore = score;
         best = u;
       }
     });
     for (const b of this.buildings) {
       if (b.dead || b.team === team) continue;
       const d = Math.hypot(b.x - x, b.y - y) - b.radius * 0.55;
-      if (d <= maxRange && d < bestScore) {
-        bestScore = d;
+      if (d > maxRange) continue;
+      // Armor strain (Thornback): marches at buildings first.
+      const score = prefer === 'preferBuildings' ? d * 0.5 : d;
+      if (score < bestScore) {
+        bestScore = score;
         best = b;
       }
     }
@@ -1033,11 +1225,22 @@ export class Simulation {
 
   private applyDamage(target: Unit | Building, amount: number, attackerTeam: Team): void {
     if (target.dead || amount <= 0) return;
+    let dmg = amount;
+    if (!isBuildingEntity(target)) {
+      if (target.isBoss) {
+        // Chest core weak point: double damage while it is open.
+        if (target.coreOpen > 0) dmg *= 2;
+      } else if (target.team === 1 && target.strain === 'thornback' && target.kind !== 'builder' && target.kind !== 'commander') {
+        // Thornback flat armor; halves at <= 50% HP when the shell cracks.
+        const armor = target.hp <= target.maxHp * 0.5 ? STRAINS.thornback.flatArmor * 0.5 : STRAINS.thornback.flatArmor;
+        dmg = Math.max(1, dmg - armor);
+      }
+    }
     if (attackerTeam !== target.team && this.time - this.lastAlertAt[target.team] >= 2.2) {
       this.lastAlertAt[target.team] = this.time;
       this.events.push({ type: 'underAttack', team: target.team, x: target.x, y: target.y });
     }
-    target.hp -= amount;
+    target.hp -= dmg;
     if (isBuildingEntity(target)) target.hitTimer = 0.12;
     if (target.hp <= 0) {
       target.hp = 0;
@@ -1082,22 +1285,40 @@ export class Simulation {
     victimPlayer.lostUnits++;
     attackerPlayer.destroyedEnemyUnits++;
     const isCommander = target.kind === 'commander';
-    const radius = isCommander
-      ? 135
-      : target.kind === 'siege'
-        ? 62
-        : target.kind === 'heavy'
-          ? 46
-          : target.kind === 'tank'
-            ? 30
-            : target.kind === 'artillery' || target.kind === 'missile'
-              ? 28
-              : target.kind === 'raider' || target.kind === 'builder'
-                ? 24
-                : target.kind === 'swarm'
-                  ? 16
-                  : 21;
-    if (!isCommander) {
+    const isBoss = !!target.isBoss;
+    // Blight elite: leaves a 6s patch that burns player units and halves their healing.
+    if (target.elite === 'blight') {
+      this.patches.push({
+        id: this.nextId++,
+        team: target.team,
+        x: target.x,
+        y: target.y,
+        radius: BLIGHT_PATCH.radius,
+        ttl: BLIGHT_PATCH.duration,
+        maxTtl: BLIGHT_PATCH.duration,
+      });
+      if (this.patches.length > BLIGHT_PATCH.maxPatches) this.patches.shift();
+      this.events.push({ type: 'blightPatch', team: target.team, x: target.x, y: target.y, radius: BLIGHT_PATCH.radius, duration: BLIGHT_PATCH.duration });
+    }
+    if (isBoss) this.onBossDeath(target);
+    const radius = isBoss
+      ? 190
+      : isCommander
+        ? 135
+        : target.kind === 'siege'
+          ? 62
+          : target.kind === 'heavy'
+            ? 46
+            : target.kind === 'tank'
+              ? 30
+              : target.kind === 'artillery' || target.kind === 'missile'
+                ? 28
+                : target.kind === 'raider' || target.kind === 'builder'
+                  ? 24
+                  : target.kind === 'swarm'
+                    ? 16
+                    : 21;
+    if (!isCommander && !isBoss) {
       this.addWreck(
         target.team,
         'unit',
@@ -1114,7 +1335,7 @@ export class Simulation {
       y: target.y,
       radius,
       team: target.team,
-      big: isCommander || target.kind === 'heavy' || target.kind === 'siege',
+      big: isCommander || isBoss || target.kind === 'heavy' || target.kind === 'siege',
     });
     if (isCommander) {
       this.events.push({ type: 'commanderDown', team: target.team, x: target.x, y: target.y });
@@ -1127,7 +1348,25 @@ export class Simulation {
 
   private fireUnitWeapon(unit: Unit, target: Unit | Building): void {
     const def = unit.def;
-    unit.cooldown = def.cooldown;
+    const angleTo = Math.atan2(target.y - unit.y, target.x - unit.x);
+    unit.cooldown = this.cooldownOf(unit);
+    // Hollow Brute: telegraphed building slam instead of a normal shot.
+    const vd = HOLLOW_VARIANTS[unit.variant];
+    if (unit.team === 1 && !unit.isBoss && vd.slamTelegraph > 0 && isBuildingEntity(target) && unit.slamTimer <= 0) {
+      unit.slamTimer = vd.slamCooldown;
+      unit.telegraph = {
+        kind: 'slam',
+        t: 0,
+        dur: vd.slamTelegraph,
+        angle: angleTo,
+        x: target.x,
+        y: target.y,
+        radius: vd.slamSplash,
+        targetId: target.id,
+      };
+      return;
+    }
+    const dmg = this.damageOf(unit);
     const muzzleAngle = def.hasTurret ? unit.aimAngle : unit.facing;
     const muzzleDist =
       unit.radius +
@@ -1164,13 +1403,16 @@ export class Simulation {
         team: unit.team,
         heavy: def.damage >= 50,
       });
-      this.applyDamage(target, def.damage, unit.team);
+      this.applyDamage(target, dmg, unit.team);
+      this.tryDrain(unit, target);
+      if (unit.strain === 'husk') unit.strikePause = 0;
       return;
     }
 
     const speed = def.projectileSpeed ?? 320;
     const d = Math.hypot(target.x - mx, target.y - my);
     const id = this.nextId++;
+    const drain = unit.elite === 'drain' ? ELITES.drain.drainPerHit : 0;
     this.projectiles.push({
       id,
       kind: def.projectile,
@@ -1183,13 +1425,64 @@ export class Simulation {
       ty: target.y,
       targetId: def.projectile === 'rocket' ? target.id : null,
       speed,
-      damage: def.damage,
+      damage: dmg,
       buildingBonus: def.buildingBonus ?? 1,
       splash: def.splash ?? 0,
       age: 0,
       duration: Math.max(0.05, d / speed),
       dead: false,
+      attackerId: unit.id,
+      drain,
     });
+  }
+
+  private fireBossWeapon(u: Unit, target: Unit | Building): void {
+    u.cooldown = this.cooldownOf(u);
+    const mx = u.x + Math.cos(u.aimAngle) * (u.radius + 8);
+    const my = u.y + Math.sin(u.aimAngle) * (u.radius + 8);
+    this.events.push({ type: 'fire', x: mx, y: my, team: 1, source: 'unit', kind: u.kind, heavy: true });
+    const speed = 300;
+    const d = Math.hypot(target.x - mx, target.y - my);
+    const id = this.nextId++;
+    this.projectiles.push({
+      id,
+      kind: 'shell',
+      team: 1,
+      x: mx,
+      y: my,
+      sx: mx,
+      sy: my,
+      tx: target.x,
+      ty: target.y,
+      targetId: null,
+      speed,
+      damage: BOSS_DEF.damage,
+      buildingBonus: 1.2,
+      splash: BOSS_DEF.splash,
+      age: 0,
+      duration: Math.max(0.05, d / speed),
+      dead: false,
+      attackerId: u.id,
+    });
+  }
+
+  /** Drain elite: each hit takes a small capped amount of Ley (never Iron) from team 0. */
+  private tryDrain(source: Unit | null, target: Unit | Building): void {
+    if (!source || source.dead || source.elite !== 'drain' || source.team !== 1) return;
+    if (target.team !== 0) return;
+    const def = ELITES.drain;
+    if (source.drainTimer <= 0) {
+      source.drainTimer = 1;
+      source.drainBudget = 0;
+    }
+    const victim = this.players[0];
+    const amt = Math.min(def.drainPerHit, Math.max(0, def.drainPerSecCap - source.drainBudget), victim.energy);
+    if (amt <= 0.01) return;
+    source.drainBudget += amt;
+    victim.energy = Math.max(0, victim.energy - amt);
+    const me = this.players[1];
+    me.energy = Math.min(me.energyCap, me.energy + amt);
+    this.events.push({ type: 'drain', team: 0, x: target.x, y: target.y, amount: Math.round(amt * 10) / 10 });
   }
 
   private updateProjectiles(dt: number): void {
@@ -1215,6 +1508,7 @@ export class Simulation {
           const mult = isBuildingEntity(target) ? p.buildingBonus : 1;
           this.events.push({ type: 'explosion', x: target.x, y: target.y, radius: 25, team: p.team, big: false });
           this.applyDamage(target, p.damage * mult, p.team);
+          if (p.drain) this.tryDrain(p.attackerId ? this.getUnit(p.attackerId) : null, target);
         } else {
           p.x += (dx / d) * step;
           p.y += (dy / d) * step;
@@ -1245,6 +1539,7 @@ export class Simulation {
       const falloff = d <= p.splash * 0.6 ? 1 : 0.62;
       const mult = isBuildingEntity(e) ? p.buildingBonus : 1;
       this.applyDamage(e, p.damage * falloff * mult, p.team);
+      if (p.drain) this.tryDrain(p.attackerId ? this.getUnit(p.attackerId) : null, e);
     };
     this.forEachNearbyUnit(p.tx, p.ty, p.splash + 32, tryHit);
     for (const b of this.buildings) tryHit(b);
@@ -1261,7 +1556,8 @@ export class Simulation {
         for (const u of this.units) {
           if (u.dead || u.team !== b.team || u.hp >= u.maxHp) continue;
           if (Math.hypot(u.x - b.x, u.y - b.y) <= radius + u.radius * 0.4) {
-            u.hp = Math.min(u.maxHp, u.hp + REPAIR_STATS.unitHpPerSecond * dt);
+            const patchMul = this.inBlightPatch(u.x, u.y, u.radius * 0.4) ? BLIGHT_PATCH.healMul : 1;
+            u.hp = Math.min(u.maxHp, u.hp + REPAIR_STATS.unitHpPerSecond * dt * patchMul);
           }
         }
         for (const other of this.buildings) {
@@ -1325,13 +1621,409 @@ export class Simulation {
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // Gloam systems: boss, Blight patches, Mend pulses, telegraphs
+  // ---------------------------------------------------------------------------
+
+  private updateGloam(dt: number): void {
+    // Tide Leviathan: solo Normal/Hard only, at 7:00, never while a Mend elite is alive.
+    if (
+      this.aiControlled &&
+      !this.boss.spawned &&
+      (this.soloDifficulty === 'normal' || this.soloDifficulty === 'hard') &&
+      this.time >= BOSS_DEF.spawnTime
+    ) {
+      // The Leviathan never spawns with the Mend elite: any living Mend elite slips away
+      // as the tide rises (the AI also stops promoting Mend once the boss exists).
+      for (const m of this.units) {
+        if (m.dead || m.team !== 1 || m.elite !== 'mend') continue;
+        m.dead = true;
+        m.hp = 0;
+        this.entities.delete(m.id);
+        this.events.push({ type: 'explosion', x: m.x, y: m.y, radius: 18, team: 1, big: false });
+      }
+      this.spawnBoss();
+    }
+
+    // Blight patches: live 6s; burn player units inside; overlapping patches never stack.
+    if (this.patches.length > 0) {
+      for (const p of this.patches) p.ttl -= dt;
+      for (const u of this.units) {
+        if (u.dead || u.team !== 0) continue;
+        if (this.inBlightPatch(u.x, u.y, u.radius * 0.4)) this.applyDamage(u, BLIGHT_PATCH.dps * dt, 1);
+      }
+      this.patches = this.patches.filter((p) => p.ttl > 0);
+    }
+
+    // Mend elite pulse: heals nearby Gloam / Hollow 4% every 3s; never itself or the boss.
+    for (const m of this.units) {
+      if (m.dead || m.team !== 1 || m.elite !== 'mend') continue;
+      m.healTimer -= dt;
+      if (m.healTimer > 0) continue;
+      m.healTimer = ELITES.mend.pulseInterval;
+      const ar = ELITES.mend.auraRadius;
+      for (const a of this.units) {
+        if (a.dead || a.team !== 1 || a.id === m.id || a.isBoss || a.hp >= a.maxHp) continue;
+        if (Math.hypot(a.x - m.x, a.y - m.y) > ar) continue;
+        a.hp = Math.min(a.maxHp, a.hp + a.maxHp * ELITES.mend.pulseFrac);
+      }
+      this.events.push({ type: 'healPulse', team: 1, x: m.x, y: m.y, radius: ar });
+    }
+  }
+
+  private spawnBoss(): void {
+    const base = this.map.enemyBase;
+    const cx = MAP_WIDTH / 2;
+    const cy = MAP_HEIGHT / 2;
+    const dx = cx - base.x;
+    const dy = cy - base.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const bx = clamp(base.x + (dx / len) * 160, 90, MAP_WIDTH - 90);
+    const by = clamp(base.y + (dy / len) * 160, 90, MAP_HEIGHT - 90);
+    const u = this.createUnit(1, BOSS_DEF.kind, bx, by, Math.atan2(dy, dx), {
+      isBoss: true,
+      variant: 'none',
+      noStrain: true,
+    });
+    u.order = { type: 'idle' };
+    this.boss = {
+      active: true,
+      spawned: true,
+      id: u.id,
+      name: BOSS_DEF.name,
+      phase: 1,
+      hp: u.hp,
+      maxHp: u.maxHp,
+      coreOpen: 0,
+      abilityCount: 0,
+    };
+    this.bossMinionIds = [];
+    this.events.push({ type: 'bossSpawn', team: 1, id: u.id, name: BOSS_DEF.name, x: u.x, y: u.y });
+    this.events.push({
+      type: 'notice',
+      team: 0,
+      text: `The ${BOSS_DEF.name} rises from the deep! Dodge its tide attacks, then strike the open chest core.`,
+      tone: 'warn',
+    });
+  }
+
+  private bossGoal(u: Unit): Unit | Building | null {
+    const commander = this.getCommander(0);
+    if (commander) return commander;
+    let best: Building | null = null;
+    let bestD = Infinity;
+    for (const b of this.buildings) {
+      if (b.dead || b.team !== 0) continue;
+      const d = Math.hypot(b.x - u.x, b.y - u.y);
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  private openBossCore(u: Unit, secs: number): void {
+    this.boss.coreOpen = secs;
+    u.coreOpen = secs;
+    this.events.push({ type: 'bossCore', team: 1, open: true, x: u.x, y: u.y });
+  }
+
+  private onBossDeath(u: Unit): void {
+    this.boss.active = false;
+    this.boss.hp = 0;
+    this.boss.coreOpen = 0;
+    u.coreOpen = 0;
+    // Summons vanish when the boss dies.
+    for (const id of this.bossMinionIds) {
+      const m = this.getUnit(id);
+      if (m && !m.dead) {
+        m.dead = true;
+        m.hp = 0;
+        this.entities.delete(m.id);
+        this.events.push({ type: 'explosion', x: m.x, y: m.y, radius: 16, team: 1, big: false });
+      }
+    }
+    this.bossMinionIds = [];
+    this.events.push({ type: 'bossDown', team: 1, x: u.x, y: u.y, name: BOSS_DEF.name });
+    this.events.push({ type: 'notice', team: 0, text: `The ${BOSS_DEF.name} is slain! Its summons fade away.`, tone: 'good' });
+  }
+
+  private enterBossPhase(u: Unit, phase: 2 | 3): void {
+    this.boss.phase = phase;
+    if (phase === 2) {
+      // Summon 4 Speed Gloam (Husk-strained Skitters) and open the core for 8s.
+      const kinds = BOSS_DEF.summon.kinds;
+      const target = this.getCommander(0);
+      for (let i = 0; i < BOSS_DEF.summon.count; i++) {
+        const a = (i / BOSS_DEF.summon.count) * Math.PI * 2 + 0.6;
+        const sx = clamp(u.x + Math.cos(a) * (u.radius + 46), 30, MAP_WIDTH - 30);
+        const sy = clamp(u.y + Math.sin(a) * (u.radius + 46), 30, MAP_HEIGHT - 30);
+        const m = this.createUnit(1, kinds[i % kinds.length], sx, sy, a, {
+          variant: 'skitter',
+          strain: 'husk',
+          bossSummon: true,
+        });
+        m.variant = 'skitter';
+        m.strain = 'husk';
+        m.order = target ? { type: 'attackMove', x: target.x, y: target.y } : { type: 'attackMove', x: MAP_WIDTH / 2, y: MAP_HEIGHT / 2 };
+        this.bossMinionIds.push(m.id);
+        this.players[1].builtUnits++;
+      }
+      this.openBossCore(u, BOSS_DEF.core.open);
+      this.events.push({
+        type: 'notice',
+        team: 0,
+        text: `The ${BOSS_DEF.name} calls 4 Speed Gloam! Its core is open — hit it now!`,
+        tone: 'warn',
+      });
+    } else {
+      u.enraged = true;
+      this.events.push({
+        type: 'notice',
+        team: 0,
+        text: `The ${BOSS_DEF.name} is enraged! Dodge the tide lane — its core opens after the surge.`,
+        tone: 'warn',
+      });
+    }
+    this.events.push({ type: 'bossPhase', team: 1, phase, x: u.x, y: u.y, name: BOSS_DEF.name });
+  }
+
+  private updateBoss(u: Unit, dt: number): void {
+    const b = this.boss;
+    if (!b.active || b.id !== u.id) return;
+    b.hp = u.hp;
+    if (b.coreOpen > 0) {
+      b.coreOpen = Math.max(0, b.coreOpen - dt);
+      u.coreOpen = b.coreOpen;
+      if (b.coreOpen <= 0) {
+        u.coreOpen = 0;
+        this.events.push({ type: 'bossCore', team: 1, open: false, x: u.x, y: u.y });
+      }
+    }
+    const ratio = u.maxHp > 0 ? u.hp / u.maxHp : 0;
+    const wantPhase: 1 | 2 | 3 = ratio > 0.66 ? 1 : ratio > 0.33 ? 2 : 3;
+    if (wantPhase > b.phase) this.enterBossPhase(u, wantPhase as 2 | 3);
+    // Boss telegraphs advance on the boss path (the generic unit loop skips bosses).
+    if (u.telegraph) {
+      u.telegraph.t += dt;
+      if (u.telegraph.t < u.telegraph.dur) return;
+      this.resolveTelegraph(u);
+      return;
+    }
+
+    const goal = this.bossGoal(u);
+    if (!goal) return;
+    const angle = Math.atan2(goal.y - u.y, goal.x - u.x);
+    const dist = Math.hypot(goal.x - u.x, goal.y - u.y);
+    u.aimAngle = turnToward(u.aimAngle, angle, 2.6 * dt);
+    // Slow advance toward the player's Commander.
+    if (dist > BOSS_DEF.range - 30) {
+      const wp = this.navWaypoint(u, goal.x, goal.y);
+      this.steerUnit(u, wp.x, wp.y, dt);
+    } else {
+      u.facing = turnToward(u.facing, angle, 2.2 * dt);
+    }
+    // Signature abilities on a timer.
+    if (u.slamTimer <= 0 && dist < 560) {
+      if (b.phase === 3 && b.abilityCount % 2 === 0) {
+        u.telegraph = {
+          kind: 'lane',
+          t: 0,
+          dur: BOSS_DEF.lane.telegraph,
+          angle,
+          x: u.x,
+          y: u.y,
+          length: BOSS_DEF.lane.length,
+          width: BOSS_DEF.lane.width,
+        };
+        u.slamTimer = BOSS_DEF.lane.interval;
+      } else {
+        u.telegraph = {
+          kind: 'swipe',
+          t: 0,
+          dur: BOSS_DEF.swipe.telegraph,
+          angle,
+          x: u.x,
+          y: u.y,
+          radius: BOSS_DEF.swipe.radius,
+        };
+        u.slamTimer = BOSS_DEF.swipe.interval;
+      }
+      b.abilityCount++;
+      return;
+    }
+    // Main shell attack at the nearest player unit/building in range.
+    if (u.cooldown <= 0) {
+      const target = this.findNearestEnemy(1, u.x, u.y, BOSS_DEF.range) ?? goal;
+      const d = Math.hypot(target.x - u.x, target.y - u.y) - target.radius * 0.55;
+      if (d <= BOSS_DEF.range && Math.abs(angleDelta(u.aimAngle, Math.atan2(target.y - u.y, target.x - u.x))) < 0.5) {
+        this.fireBossWeapon(u, target);
+      }
+    }
+  }
+
+  /** Finish a telegraph: fire the charged shot, slam the building, swipe, or tide lane. */
+  private resolveTelegraph(u: Unit): void {
+    const tg = u.telegraph;
+    if (!tg) return;
+    u.telegraph = null;
+    if (tg.kind === 'charge') {
+      const target = this.getEntity(tg.targetId ?? null);
+      if (target && !target.dead && target.team !== u.team && this.inWeaponRange(u, target)) {
+        this.fireUnitWeapon(u, target);
+      }
+      if (u.strain === 'husk') u.strikePause = 0;
+      return;
+    }
+    if (tg.kind === 'slam') {
+      const vd = HOLLOW_VARIANTS[u.variant];
+      const tx = tg.x ?? u.x;
+      const ty = tg.y ?? u.y;
+      const reach = vd.slamSplash || 60;
+      const dmg = this.damageOf(u) * (vd.slamMul || 1);
+      this.events.push({ type: 'explosion', x: tx, y: ty, radius: Math.max(44, reach), team: 1, big: true });
+      for (const b of this.buildings) {
+        if (b.dead || b.team === u.team) continue;
+        if (Math.hypot(b.x - tx, b.y - ty) <= reach + b.radius) this.applyDamage(b, dmg, u.team);
+      }
+      for (const t of this.units) {
+        if (t.dead || t.team === u.team) continue;
+        if (Math.hypot(t.x - tx, t.y - ty) <= reach + t.radius) this.applyDamage(t, dmg * 0.6, u.team);
+      }
+      return;
+    }
+    if (tg.kind === 'swipe') {
+      const sw = BOSS_DEF.swipe;
+      const ox = tg.x ?? u.x;
+      const oy = tg.y ?? u.y;
+      this.events.push({
+        type: 'explosion',
+        x: ox + Math.cos(tg.angle) * 72,
+        y: oy + Math.sin(tg.angle) * 72,
+        radius: sw.radius,
+        team: 1,
+        big: true,
+      });
+      const inArc = (x: number, y: number, radius: number): boolean => {
+        const d = Math.hypot(x - ox, y - oy);
+        if (d > sw.radius + radius) return false;
+        const a = Math.atan2(y - oy, x - ox);
+        return Math.abs(angleDelta(tg.angle, a)) <= sw.arc / 2 || d < 48;
+      };
+      for (const t of this.units) {
+        if (t.dead || t.team === u.team) continue;
+        if (inArc(t.x, t.y, t.radius)) this.applyDamage(t, sw.damage, u.team);
+      }
+      for (const b of this.buildings) {
+        if (b.dead || b.team === u.team) continue;
+        if (inArc(b.x, b.y, b.radius)) this.applyDamage(b, sw.damage, u.team);
+      }
+      // Phase 2: every third tail swipe (about every 18s) leaves the core open for 8s.
+      if (this.boss.phase === 2 && this.boss.abilityCount % 3 === 0) this.openBossCore(u, BOSS_DEF.core.open);
+      return;
+    }
+    if (tg.kind === 'lane') {
+      const ln = BOSS_DEF.lane;
+      const ox = tg.x ?? u.x;
+      const oy = tg.y ?? u.y;
+      const ux = Math.cos(tg.angle);
+      const uy = Math.sin(tg.angle);
+      const len = tg.length ?? ln.length;
+      const halfW = (tg.width ?? ln.width) / 2;
+      for (let i = 1; i <= 3; i++) {
+        this.events.push({
+          type: 'explosion',
+          x: ox + ux * ((len * i) / 3),
+          y: oy + uy * ((len * i) / 3),
+          radius: 62,
+          team: 1,
+          big: i === 3,
+        });
+      }
+      const inLane = (t: Unit | Building): boolean => {
+        const rx = t.x - ox;
+        const ry = t.y - oy;
+        const along = rx * ux + ry * uy;
+        const perp = Math.abs(-rx * uy + ry * ux);
+        return along >= 0 && along <= len && perp <= halfW + t.radius;
+      };
+      for (const t of this.units) {
+        if (t.dead || t.team === u.team) continue;
+        if (!inLane(t)) continue;
+        // Pushback away from the boss along the lane.
+        t.x = clamp(t.x + ux * ln.push, t.radius + 12, MAP_WIDTH - t.radius - 12);
+        t.y = clamp(t.y + uy * ln.push, t.radius + 12, MAP_HEIGHT - t.radius - 12);
+        this.applyDamage(t, ln.damage, u.team);
+      }
+      for (const b of this.buildings) {
+        if (b.dead || b.team === u.team) continue;
+        if (inLane(b)) this.applyDamage(b, ln.damage, u.team);
+      }
+      // The core opens after the tide lane.
+      this.openBossCore(u, BOSS_DEF.core.open);
+      return;
+    }
+  }
+
   private updateUnits(dt: number): void {
     for (const u of this.units) {
       if (u.dead) continue;
       const def = u.def;
       if (u.spawnGrace > 0) u.spawnGrace = Math.max(0, u.spawnGrace - dt);
       if (u.cooldown > 0) u.cooldown = Math.max(0, u.cooldown - dt);
+      if (u.slamTimer > 0) u.slamTimer = Math.max(0, u.slamTimer - dt);
+      if (u.drainTimer > 0) {
+        u.drainTimer -= dt;
+        if (u.drainTimer <= 0) {
+          u.drainTimer = 0;
+          u.drainBudget = 0;
+        }
+      }
       u.scanTimer -= dt;
+
+      // Tide Leviathan: own update path (phases, abilities, slow advance).
+      if (u.isBoss) {
+        this.updateBoss(u, dt);
+        continue;
+      }
+
+      // Active telegraph / charge: hold still while the wind-up runs.
+      if (u.telegraph) {
+        u.telegraph.t += dt;
+        if (u.telegraph.kind === 'charge') {
+          const t = this.getEntity(u.telegraph.targetId ?? null);
+          if (t && !t.dead) {
+            const a = Math.atan2(t.y - u.y, t.x - u.x);
+            u.telegraph.angle = a;
+            if (def.hasTurret) u.aimAngle = turnToward(u.aimAngle, a, 9 * dt);
+            else u.facing = turnToward(u.facing, a, 10 * dt);
+          }
+        }
+        if (u.telegraph.t >= u.telegraph.dur) this.resolveTelegraph(u);
+        continue;
+      }
+
+      // Drain elite flees at 30% health: run back to the Gloam base and stop attacking.
+      if (u.elite === 'drain' && !u.fleeing && u.hp <= u.maxHp * ELITES.drain.fleeAt) {
+        u.fleeing = true;
+        u.targetId = null;
+        u.order = { type: 'idle' };
+      }
+      if (u.fleeing) {
+        u.targetId = null;
+        const hx = clamp(this.map.enemyBase.x + 80, 40, MAP_WIDTH - 40);
+        const hy = clamp(this.map.enemyBase.y + 80, 40, MAP_HEIGHT - 40);
+        if (Math.hypot(hx - u.x, hy - u.y) > 70) {
+          const wp = this.navWaypoint(u, hx, hy);
+          this.steerUnit(u, wp.x, wp.y, dt);
+        }
+        continue;
+      }
+
+      const uRange = this.rangeOf(u);
+      const uAcquire = this.acquireOf(u);
+      const pref = this.targetPreference(u);
 
       let target = this.getEntity(u.targetId);
       if (target && (target.dead || target.team === u.team)) {
@@ -1356,10 +2048,10 @@ export class Simulation {
           const d = Math.hypot(target.x - u.x, target.y - u.y);
           const dropRange =
             u.order.type === 'move'
-              ? def.range + target.radius + 26
+              ? uRange + target.radius + 26
               : u.order.type === 'attackMove'
-                ? def.acquireRange + 155
-                : def.acquireRange + 75;
+                ? uAcquire + 155
+                : uAcquire + 75;
           if (d > dropRange) {
             target = null;
             u.targetId = null;
@@ -1367,7 +2059,7 @@ export class Simulation {
         }
         if (!target && u.scanTimer <= 0) {
           u.scanTimer = 0.24 + (u.id % 7) * 0.035;
-          target = this.findNearestEnemy(u.team, u.x, u.y, def.acquireRange);
+          target = this.findNearestEnemy(u.team, u.x, u.y, uAcquire, pref);
           u.targetId = target ? target.id : null;
         }
       }
@@ -1403,7 +2095,7 @@ export class Simulation {
           const centerD = Math.hypot(target.x - u.x, target.y - u.y);
           if (this.inWeaponRange(u, target)) {
             handlingTarget = true;
-          } else if (centerD <= def.acquireRange + 110) {
+          } else if (centerD <= uAcquire + 110) {
             handlingTarget = true;
             moveGoal = { x: target.x, y: target.y, stopDist: 0 };
           } else {
@@ -1463,12 +2155,32 @@ export class Simulation {
       } else if (u.order.type === 'idle' && !buildMode && target) {
         if (!this.inWeaponRange(u, target)) {
           const centerD = Math.hypot(target.x - u.x, target.y - u.y);
-          if (centerD <= def.acquireRange + 15) {
+          if (centerD <= uAcquire + 15) {
             moveGoal = { x: target.x, y: target.y, stopDist: 0 };
           } else {
             target = null;
             u.targetId = null;
           }
+        }
+      }
+
+      // Hollow Spitter kites: back away while its weapon is reloading.
+      if (
+        target &&
+        !target.dead &&
+        u.variant === 'spitter' &&
+        u.team === 1 &&
+        u.cooldown > 0.25 &&
+        (u.order.type === 'idle' || u.order.type === 'attackMove')
+      ) {
+        const kd = Math.hypot(target.x - u.x, target.y - u.y);
+        if (kd < uRange * 0.55) {
+          const away = Math.atan2(u.y - target.y, u.x - target.x);
+          moveGoal = {
+            x: clamp(u.x + Math.cos(away) * 130, 40, MAP_WIDTH - 40),
+            y: clamp(u.y + Math.sin(away) * 130, 40, MAP_HEIGHT - 40),
+            stopDist: 0,
+          };
         }
       }
 
@@ -1485,7 +2197,21 @@ export class Simulation {
           const aim = def.hasTurret ? u.aimAngle : u.facing;
           const tolerance = def.hasTurret ? 0.28 : 0.55;
           if (Math.abs(angleDelta(aim, angle)) <= tolerance) {
-            this.fireUnitWeapon(u, target);
+            // Speed strain: 0.6s pause before the first strike once a target is in range.
+            let paused = false;
+            if (u.strain === 'husk' && !u.isBoss && u.strikePause !== 0) {
+              if (u.strikePause < 0) u.strikePause = STRAINS.husk.strikePause;
+              u.strikePause = Math.max(0, u.strikePause - dt);
+              paused = u.strikePause > 0;
+            }
+            if (!paused) {
+              // Range strain: glow for 1.2s before each shot.
+              if (u.strain === 'embereye' && !u.isBoss && STRAINS.embereye.chargeTime > 0) {
+                u.telegraph = { kind: 'charge', t: 0, dur: STRAINS.embereye.chargeTime, angle, targetId: target.id };
+              } else {
+                this.fireUnitWeapon(u, target);
+              }
+            }
           }
         }
       }
@@ -1809,17 +2535,18 @@ export class Simulation {
 
     const px = u.x;
     const py = u.y;
-    u.x += vx * u.def.speed * dt;
-    u.y += vy * u.def.speed * dt;
+    const spd = this.speedOf(u);
+    u.x += vx * spd * dt;
+    u.y += vy * spd * dt;
 
     const moved = Math.hypot(u.x - px, u.y - py);
-    if (moved < u.def.speed * dt * 0.3) u.stuckTime += dt;
+    if (moved < spd * dt * 0.3) u.stuckTime += dt;
     else u.stuckTime = Math.max(0, u.stuckTime - dt * 2);
 
     if (u.stuckTime > 0.5) {
       const side = u.id % 2 === 0 ? 1 : -1;
-      u.x += -dirY * side * u.def.speed * dt * 0.95;
-      u.y += dirX * side * u.def.speed * dt * 0.95;
+      u.x += -dirY * side * spd * dt * 0.95;
+      u.y += dirX * side * spd * dt * 0.95;
       if (u.stuckTime > 1.4) u.stuckTime = 0.25;
     }
 
@@ -1851,7 +2578,7 @@ export class Simulation {
           ny = ry / od;
         }
         const overlap = minD - od;
-        const share = v.def.speed < 1 ? 0.9 : 0.34;
+        const share = this.speedOf(v) < this.speedOf(u) ? 0.9 : 0.34;
         u.x += nx * overlap * share;
         u.y += ny * overlap * share;
       });

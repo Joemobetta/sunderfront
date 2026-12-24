@@ -3,10 +3,12 @@ import {
   BUILD_TABS,
   DIFFICULTY_META,
   DIFFICULTY_ORDER,
+  DOCTRINES,
   ECONOMY,
   PDD_STATS,
   RECLAIM,
   REPAIR_STATS,
+  STRAINS,
   TEAM_COLORS,
   TURRET_STATS,
   UNIT_DEFS,
@@ -23,9 +25,11 @@ import type {
   Building,
   BuildingKind,
   Difficulty,
+  DoctrineId,
   MapId,
   PlacementResult,
   PlayerState,
+  Strain,
   Team,
   Unit,
   UnitKind,
@@ -33,6 +37,7 @@ import type {
 import type { Camera } from '../render/camera';
 import type { ConnStatus, OnlineBarState, OnlineLobbyView } from '../net/protocol';
 import { BRAND_MARK, iconSvg } from './icons';
+import { doctrineIconSvg, strainIconSvg, type DoctrineId as BannerDoctrineId, type StrainId as BannerStrainId } from '../render/strain-art';
 
 export type AppMode = 'briefing' | 'playing' | 'paused' | 'ended';
 
@@ -85,6 +90,7 @@ export interface HudCallbacks {
   onOnlineAgain(): void;
   onMapPick(mapId: MapId): void;
   onToggleMute(): void;
+  onToggleMusic(): void;
   onVolumeChange(volume: number): void;
   onJumpToAttack(wx: number, wy: number): void;
 }
@@ -101,11 +107,11 @@ interface SelectionInfo {
 }
 
 const BUILD_META: Record<BuildingKind, { short: string; role: string }> = {
-  extractor: { short: 'Extractor', role: 'MASS +4/S' },
+  extractor: { short: 'Extractor', role: 'IRON +4/S' },
   extractor2: { short: 'Deep Rig', role: 'RICH +15/S' },
-  generator: { short: 'Generator', role: 'ENERGY +9/S' },
-  energyStorage: { short: 'Energy Bank', role: 'CAP +600 E' },
-  massStorage: { short: 'Mass Vault', role: 'CAP +400 M' },
+  generator: { short: 'Generator', role: 'LEY +9/S' },
+  energyStorage: { short: 'Ley Bank', role: 'CAP +600 L' },
+  massStorage: { short: 'Iron Vault', role: 'CAP +400 I' },
   factory: { short: 'Factory', role: 'BUILDS UNITS' },
   radar: { short: 'Radar', role: 'SENSOR 900' },
   repair: { short: 'Repair Bay', role: 'HEALS AREA' },
@@ -200,10 +206,21 @@ export class Hud {
   private elTtStatus: HTMLElement;
   private btnSound: HTMLButtonElement;
   private btnMute: HTMLButtonElement;
+  private btnMusic: HTMLButtonElement;
   private soundPanel: HTMLElement;
   private volumeSlider: HTMLInputElement;
   private volumeLabel: HTMLElement;
-  private currentMapName = 'Ashfall Basin';
+  private deckMinimap: HTMLElement;
+  private btnMinimapToggle: HTMLButtonElement;
+  private elGloamBanner: HTMLElement;
+  private elBossBar: HTMLElement;
+  private elBossName: HTMLElement;
+  private elBossPhase: HTMLElement;
+  private elBossFill: HTMLElement;
+  private elBossCore: HTMLElement;
+  private gloamBannerTimer: number | null = null;
+  private lastGloam: { strain: Strain; doctrine: DoctrineId | null } | null = null;
+  private currentMapName = mapInfo('ashfall-basin').name;
   private briefMapId: MapId = 'ashfall-basin';
   private homeMapId: MapId = 'ashfall-basin';
   private attackPing: { x: number; y: number; until: number } | null = null;
@@ -266,9 +283,19 @@ export class Hud {
     this.elTtStatus = $('tt-status');
     this.btnSound = $<HTMLButtonElement>('btn-sound');
     this.btnMute = $<HTMLButtonElement>('btn-mute');
+    this.btnMusic = $<HTMLButtonElement>('btn-music');
     this.soundPanel = $('sound-panel');
     this.volumeSlider = $<HTMLInputElement>('volume-slider');
     this.volumeLabel = $('volume-label');
+    this.deckMinimap = $('deck-minimap');
+    this.btnMinimapToggle = $<HTMLButtonElement>('btn-minimap-toggle');
+    this.elGloamBanner = $('gloam-banner');
+    this.elBossBar = $('boss-bar');
+    this.elBossName = $('boss-name');
+    this.elBossPhase = $('boss-phase');
+    this.elBossFill = $('boss-fill');
+    this.elBossCore = $('boss-core');
+    if (window.innerWidth <= 760) this.setMinimapCollapsed(true);
     this.elEnemyCmdFill = $('enemy-cmd-fill');
     this.elEnemyCmdLabel = document.querySelector<HTMLElement>('#enemy-cmd .ec-label');
     this.elOnlineBar = $('online-bar');
@@ -316,10 +343,53 @@ export class Hud {
     this.btnSound.setAttribute('aria-expanded', show ? 'true' : 'false');
   }
 
-  setSoundState(muted: boolean, volume: number): void {
+  setMinimapCollapsed(collapsed: boolean): void {
+    this.deckMinimap.classList.toggle('collapsed', collapsed);
+    this.btnMinimapToggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    this.btnMinimapToggle.textContent = collapsed ? 'MAP' : 'HIDE';
+  }
+
+  private toggleMinimap(): void {
+    this.setMinimapCollapsed(!this.deckMinimap.classList.contains('collapsed'));
+  }
+
+  /** Show the Gloam strain + enemy doctrine banner at match start (and on tap of the enemy pod). */
+  showGloamInfo(strain: Strain, doctrine: DoctrineId | null = null, duration = 9000): void {
+    this.lastGloam = { strain, doctrine };
+    const sd = STRAINS[strain];
+    const strainArt: BannerStrainId = strain === 'husk' ? 'hollow' : strain === 'thornback' ? 'thornback' : 'emberEye';
+    const dd = doctrine ? DOCTRINES[doctrine] : null;
+    const docArt: BannerDoctrineId | null =
+      doctrine === 'bulwark' ? 'turtle' : doctrine === 'reaver' ? 'aggressor' : doctrine === 'steward' ? 'swarm' : null;
+    const docHtml =
+      dd && docArt
+        ? `<span class="gb-doc"><span class="gb-doc-icon">${doctrineIconSvg(docArt)}</span><span class="gb-doc-copy"><small>ENEMY DOCTRINE</small><b>${esc(dd.name)}</b><em>${esc(dd.tag)}</em></span></span>`
+        : '';
+    this.elGloamBanner.innerHTML = `<span class="gb-icon" aria-hidden="true">${strainIconSvg(strainArt)}</span>
+      <span class="gb-copy"><span class="gb-kicker">GLOAM STRAIN · ${esc(sd.role)}</span><strong>${esc(sd.name)}</strong><em>${esc(sd.desc)}</em></span>
+      ${docHtml}`;
+    this.elGloamBanner.classList.remove('hidden');
+    if (this.gloamBannerTimer !== null) window.clearTimeout(this.gloamBannerTimer);
+    this.gloamBannerTimer = window.setTimeout(() => this.hideGloamBanner(), duration);
+  }
+
+  hideGloamBanner(): void {
+    if (this.gloamBannerTimer !== null) {
+      window.clearTimeout(this.gloamBannerTimer);
+      this.gloamBannerTimer = null;
+    }
+    this.elGloamBanner.classList.add('hidden');
+  }
+
+  setSoundState(muted: boolean, volume: number, musicEnabled = true): void {
     const v = Math.max(0, Math.min(1, volume));
     const pct = Math.round(v * 100);
     const silent = muted || v <= 0.001;
+    this.btnMusic.textContent = musicEnabled ? 'On' : 'Off';
+    this.btnMusic.setAttribute('aria-pressed', musicEnabled ? 'true' : 'false');
+    this.btnMusic.classList.toggle('muted', !musicEnabled);
+    this.btnMusic.title = musicEnabled ? 'Music on — tap to turn off' : 'Music off — tap to turn on';
+    this.btnMusic.setAttribute('aria-label', this.btnMusic.title);
     this.btnSound.innerHTML = iconSvg(silent ? 'soundMute' : 'sound');
     this.btnSound.classList.toggle('muted', muted);
     const title = muted ? 'Sound muted — sound settings' : `Sound ${pct}% — sound settings`;
@@ -360,6 +430,15 @@ export class Hud {
       this.toggleSoundPanel();
     });
     this.btnMute.addEventListener('click', () => this.cb.onToggleMute());
+    this.btnMusic.addEventListener('click', () => this.cb.onToggleMusic());
+    this.btnMinimapToggle.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      this.toggleMinimap();
+    });
+    this.elGloamBanner.addEventListener('click', () => this.hideGloamBanner());
+    document.getElementById('enemy-cmd')?.addEventListener('click', () => {
+      if (this.lastGloam && this.overlayType === null) this.showGloamInfo(this.lastGloam.strain, this.lastGloam.doctrine, 6000);
+    });
     this.volumeSlider.addEventListener('input', () => {
       this.cb.onVolumeChange(Number(this.volumeSlider.value) / 100);
     });
@@ -519,7 +598,7 @@ export class Hud {
           ['Pinch', 'zoom in / out'],
           ['Tap unit or building', 'select'],
           ['Tap ground or enemy', 'move / attack'],
-          ['Tap wreck', 'reclaim Mass with CMD / Sapper'],
+          ['Tap wreck', 'reclaim Iron with CMD / Sapper'],
           ['BOX + drag', 'select many units'],
           ['CMD', 'jump to Commander'],
         ]
@@ -570,18 +649,18 @@ export class Hud {
           <div class="ov-vs">
             <div class="vs-side">
               <span class="vs-icon">${iconSvg('commander')}</span>
-              <div><div class="vs-name">VANGUARD</div><div class="vs-role">YOUR FORCES · TEAL</div></div>
+              <div><div class="vs-name">VANGUARD</div><div class="vs-role">YOUR FORCES · VALE GREEN</div></div>
             </div>
             <div class="vs-vs">VS</div>
             <div class="vs-side enemy">
               <span class="vs-icon">${iconSvg('enemy')}</span>
-              <div><div class="vs-name">CRIMSON AI</div><div class="vs-role">ENEMY · CORAL</div></div>
+              <div><div class="vs-name">GLOAM AI</div><div class="vs-role">ENEMY · EMBER</div></div>
             </div>
           </div>
           <div class="brief-steps">
-            <div class="brief-step"><span class="step-num">1</span><span><strong>Grow your economy.</strong> Build Mass Extractors on amber deposits and Generators on blue vents.</span></div>
+            <div class="brief-step"><span class="step-num">1</span><span><strong>Grow your economy.</strong> Build Iron Extractors on iron deposits and Ley Generators on ley vents.</span></div>
             <div class="brief-step"><span class="step-num">2</span><span><strong>Build a Land Factory</strong> and queue up to 5 units. Try Gnats, Lancers, Titans, Longbows, Bastions and more. The army cap is ${ECONOMY.unitCap} units.</span></div>
-            <div class="brief-step"><span class="step-num">3</span><span><strong>Destroy the Crimson Commander.</strong> Reclaim wrecks for Mass, and pick the AI level that suits you.</span></div>
+            <div class="brief-step"><span class="step-num">3</span><span><strong>Destroy the Gloam Commander.</strong> Reclaim wrecks for Iron, and pick the AI level that suits you. Each Gloam battle has one strain and one doctrine.</span></div>
           </div>
           <div class="brief-diff">
             <div class="brief-diff-head"><span>CHOOSE DIFFICULTY</span><span class="brief-diff-pick" id="diff-pick">${DIFFICULTY_META[selectedDifficulty].name}</span></div>
@@ -907,16 +986,16 @@ export class Hud {
           <h1 class="ov-title" style="font-size:clamp(32px,7vw,44px)">HOW TO WIN</h1>
           <div class="manual-section">
             <h3><span class="num">01</span> The Goal</h3>
-            <p>Destroy the <strong>enemy Commander</strong>. In solo that is the Crimson AI; online it is your opponent. If your own Commander dies, you lose at once. Commanders are strong, auto-fire on nearby enemies, and explode when destroyed.</p>
+            <p>Destroy the <strong>enemy Commander</strong>. In solo that is the Gloam AI; online it is your opponent. If your own Commander dies, you lose at once. Commanders are strong, auto-fire on nearby enemies, and explode when destroyed.</p>
           </div>
           <div class="manual-section">
             <h3><span class="num">02</span> Flowing Economy</h3>
-            <p>You have two resources: <strong style="color:var(--amber)">Mass</strong> and <strong style="color:var(--cyan)">Energy</strong>. Both tick up over time and drain while you build.</p>
+            <p>You have two resources: <strong style="color:var(--iron)">Iron</strong> and <strong style="color:var(--ley)">Ley</strong>, plus Craft for building work. Iron and Ley tick up over time and drain while you build.</p>
             <ul>
-              <li><strong>Mass Extractor</strong> — on an amber deposit: +4 mass/s, or +6 on a rich deposit.</li>
-              <li><strong>Deep Extractor</strong> (tier 2) — only on a free rich deposit: +15 mass/s.</li>
-              <li><strong>Energy Generator</strong> — +9 energy/s anywhere, or +18 energy/s on a blue vent.</li>
-              <li><strong>Energy Bank</strong> adds +600 energy cap. <strong>Mass Vault</strong> adds +400 mass cap. Base caps are 600 mass and 1000 energy.</li>
+              <li><strong>Iron Extractor</strong> — on an iron deposit: +4 iron/s, or +6 on a rich deposit.</li>
+              <li><strong>Deep Extractor</strong> (tier 2) — only on a free rich deposit: +15 iron/s.</li>
+              <li><strong>Ley Generator</strong> — +9 ley/s anywhere, or +18 ley/s on a ley vent.</li>
+              <li><strong>Ley Bank</strong> adds +600 ley cap. <strong>Iron Vault</strong> adds +400 iron cap. Base caps are 600 iron and 1000 ley.</li>
               <li>If income cannot cover spending, all building and queuing slows down. The resource pod shows <strong>SLOW</strong>.</li>
             </ul>
           </div>
@@ -948,8 +1027,8 @@ export class Hud {
               <li><strong>Radar Array</strong> — shows enemy units and structures inside a wide sensor circle (radius 900) on the minimap.</li>
               <li><strong>Repair Bay</strong> — repairs friendly units (${REPAIR_STATS.unitHpPerSecond} HP/s) and structures (${REPAIR_STATS.buildingHpPerSecond} HP/s) inside its circle.</li>
               <li><strong>Sentry Turret</strong> — long-range gun (range ${TURRET_STATS.range}). <strong>Pulse Point-Defence</strong> — short range (${PDD_STATS.range}), very fast fire (${PDD_STATS.damage} damage every ${PDD_STATS.cooldown}s).</li>
-              <li><strong>Wrecks</strong> stay where units and buildings die. Select your Commander or a Sapper and tap a wreck to reclaim Mass (${RECLAIM.commanderRate} or ${RECLAIM.builderRate} mass/s).</li>
-              <li><strong>Rift Narrows</strong> — two lake chains form a broken water rift. Ground units funnel through the cliff-gated central crossing or the side lanes; Zephyrs fly over water and cliffs. <strong>Army cap:</strong> ${ECONOMY.unitCap} field units per player.</li>
+              <li><strong>Wrecks</strong> stay where units and buildings die. Select your Commander or a Sapper and tap a wreck to reclaim Iron (${RECLAIM.commanderRate} or ${RECLAIM.builderRate} iron/s).</li>
+              <li><strong>${esc(mapInfo('rift-narrows').name)}</strong> — a lake split by a violet ley rift. Ground units funnel through the brass tide-gates at the central crossing or the side lanes; Zephyrs fly over water and cliffs. <strong>Army cap:</strong> ${ECONOMY.unitCap} field units per player.</li>
             </ul>
           </div>
           <div class="manual-section">
@@ -962,7 +1041,7 @@ export class Hud {
             <p><strong>Tap / right-click:</strong> own units → move on ground, attack an enemy. <strong>Attack-Move:</strong> fight everything on the way to a point. <strong>Stop:</strong> cancel orders. Units also auto-target nearby enemies when idle. You can box-select or drag-select your own units at any time.</p>
             <p><strong>Online 1v1:</strong> both clients run the same fixed-step battle and only commands travel over the net. Fog of war stays per player. Reload the page during a match to rejoin the same room. If a player leaves, or is offline for 30 seconds, the other can claim the win.</p>
           </div>
-          <div class="manual-callout"><strong>First build order:</strong> Land Factory → Mass Extractor → Generator on a vent. Keep the Factory busy, add a Turret or Pulse Point-Defence, raise storage when resources hit the cap, and push out before the Crimson waves grow too large. <strong>Easy</strong> is made for new commanders; <strong>Hard</strong> sends much bigger waves.</div>
+          <div class="manual-callout"><strong>First build order:</strong> Land Factory → Iron Extractor → Ley Generator on a vent. Keep the Factory busy, add a Turret or Pulse Point-Defence, raise storage when resources hit the cap, and push out before the Gloam waves grow too large. <strong>Easy</strong> is calm; <strong>Normal</strong> fights fair; <strong>Hard</strong> raids early and often.</div>
           <div class="manual-actions">
             <button class="btn-secondary" data-ov="help-close" type="button">Close Manual</button>
           </div>
@@ -1005,8 +1084,8 @@ export class Hud {
     } else {
       kicker = won ? 'MISSION COMPLETE' : 'COMMANDER LOST';
       sub = won
-        ? `The Crimson Commander is destroyed. ${mapName} is yours, Commander.`
-        : `Your Commander has fallen. The Crimson AI holds ${mapName}.`;
+        ? `The Gloam Commander is destroyed. ${mapName} is yours, Commander.`
+        : `Your Commander has fallen. The Gloam AI holds ${mapName}.`;
     }
     const thirdLabel = online ? 'Opponent' : 'Difficulty';
     const thirdValue = online ? esc(online.opponentName) : DIFFICULTY_META[data.difficulty].name;
@@ -1036,7 +1115,7 @@ export class Hud {
             <div class="stat"><div class="stat-label">Structures Built</div><div class="stat-value">${p.builtBuildings}</div></div>
             <div class="stat"><div class="stat-label">Units Lost</div><div class="stat-value">${p.lostUnits}</div></div>
             <div class="stat"><div class="stat-label">Enemy Structures</div><div class="stat-value">${p.destroyedEnemyBuildings}</div></div>
-            <div class="stat"><div class="stat-label">Mass Reclaimed</div><div class="stat-value">${Math.round(p.reclaimedMass)}</div></div>
+            <div class="stat"><div class="stat-label">Iron Reclaimed</div><div class="stat-value">${Math.round(p.reclaimedMass)}</div></div>
           </div>
           ${actions}
         </section>
@@ -1139,6 +1218,9 @@ export class Hud {
     this.lastStallWarn = -100;
     this.infoSig = '';
     this.centerSig = '';
+    this.lastGloam = null;
+    this.hideGloamBanner();
+    this.elBossBar.classList.add('hidden');
     if (this.attackAlertTimer !== null) {
       window.clearTimeout(this.attackAlertTimer);
       this.attackAlertTimer = null;
@@ -1213,8 +1295,26 @@ export class Hud {
 
     this.updatePlacementBanner(ctx);
     this.updateTooltip(ctx);
+    this.updateBossBar(ctx);
     this.renderDeck(ctx);
     this.drawMinimap(ctx);
+  }
+
+  /** Tide Leviathan boss bar (solo matches). Hidden when no boss is active. */
+  private updateBossBar(ctx: HudContext): void {
+    const boss = ctx.sim.boss;
+    if (!boss || !boss.active) {
+      if (!this.elBossBar.classList.contains('hidden')) this.elBossBar.classList.add('hidden');
+      return;
+    }
+    this.elBossBar.classList.remove('hidden');
+    this.elBossName.textContent = (boss.name || 'Tide Leviathan').toUpperCase();
+    this.elBossPhase.textContent = `PHASE ${boss.phase}${boss.coreOpen ? ' · WEAK' : ''}`;
+    const pct = Math.max(0, Math.min(1, boss.hp / Math.max(1, boss.maxHp)));
+    this.elBossFill.style.width = `${pct * 100}%`;
+    this.elBossFill.classList.toggle('low', pct <= 0.33);
+    this.elBossCore.classList.toggle('hidden', !boss.coreOpen);
+    this.elBossBar.classList.toggle('core-open', !!boss.coreOpen);
   }
 
   /** Plain-word readout of what a unit or building is doing right now. */
@@ -1224,8 +1324,8 @@ export class Hud {
       if (!w) return 'Holding position';
       const reach = w.radius + u.radius + 34;
       return Math.hypot(w.x - u.x, w.y - u.y) <= reach
-        ? 'Reclaiming wreck for Mass'
-        : 'Moving to a wreck to reclaim Mass';
+        ? 'Reclaiming wreck for Iron'
+        : 'Moving to a wreck to reclaim Iron';
     }
     const target = u.targetId !== null ? sim.getEntity(u.targetId) : null;
     const targetName = target && !target.dead ? target.def.name : null;
@@ -1265,15 +1365,15 @@ export class Hud {
     }
     switch (b.kind) {
       case 'extractor':
-        return 'Pumping Mass from the deposit';
+        return 'Pumping Iron from the deposit';
       case 'extractor2':
-        return 'Pumping rich Mass';
+        return 'Pumping rich Iron';
       case 'generator':
-        return b.boosted ? 'Making bonus Energy from the vent' : 'Making Energy';
+        return b.boosted ? 'Making bonus Ley from the vent' : 'Making Ley';
       case 'energyStorage':
-        return 'Storing Energy';
+        return 'Storing Ley';
       case 'massStorage':
-        return 'Storing Mass';
+        return 'Storing Iron';
       case 'radar':
         return 'Scanning for enemy forces';
       case 'repair':
@@ -1402,15 +1502,15 @@ export class Hud {
     if (res.valid) {
       let text = 'Click or tap to start building';
       if (ctx.placementKind === 'extractor') {
-        text = res.boosted ? 'Rich deposit — +6 mass/s. Click or tap to build.' : 'Mass deposit — +4 mass/s. Click or tap to build.';
+        text = res.boosted ? 'Rich deposit — +6 iron/s. Click or tap to build.' : 'Iron deposit — +4 iron/s. Click or tap to build.';
       } else if (ctx.placementKind === 'extractor2') {
         text = 'Rich deposit — +15 mass/s. Click or tap to build.';
       } else if (ctx.placementKind === 'generator') {
         text = res.snapped ? 'Blue vent — +18 energy/s. Click or tap to build.' : 'Open ground — +9 energy/s. Click or tap to build.';
       } else if (ctx.placementKind === 'energyStorage') {
-        text = 'Energy Bank — +600 energy cap.';
+        text = 'Ley Bank — +600 ley cap.';
       } else if (ctx.placementKind === 'massStorage') {
-        text = 'Mass Vault — +400 mass cap.';
+        text = 'Iron Vault — +400 iron cap.';
       } else if (ctx.placementKind === 'factory') {
         text = 'Land Factory — queue up to 5 units from it once built.';
       } else if (ctx.placementKind === 'radar') {
@@ -1514,7 +1614,7 @@ export class Hud {
         <div class="di-text">
           <div class="di-kicker">${localLabel} · FIELD BUILDER${extra > 0 ? ` ×${info.ownUnits.length}` : ''}</div>
           <div class="di-title">${extra > 0 ? `${info.ownUnits.length} Sapper Engineers` : 'Sapper Engineer'}</div>
-          <div class="di-sub">Builds away from the Commander. Tap a wreck to reclaim Mass. ${esc(u.def.desc)}</div>
+          <div class="di-sub">Builds away from the Commander. Tap a wreck to reclaim Iron. ${esc(u.def.desc)}</div>
           ${hpBlock()}
         </div>`;
     } else if (info.context === 'factory' && info.ownFactory) {
@@ -1629,7 +1729,7 @@ export class Hud {
           <div class="tab-row" role="tablist" aria-label="Sapper build tabs">${this.buildTabsHtml(ctx.buildTabId, true)}</div>
           <div class="queue-strip bp-strip" title="Sapper build queue (max ${ECONOMY.queueLimit})">
             ${this.bpQueueHtml(builderBps)}
-            ${builderBps.length === 0 ? '<span class="queue-empty">Tap a wreck to reclaim Mass</span>' : ''}
+            ${builderBps.length === 0 ? '<span class="queue-empty">Tap a wreck to reclaim Iron</span>' : ''}
             <span class="queue-count">${builderBps.length}/${ECONOMY.queueLimit}</span>
           </div>
           <div class="mini-actions">
@@ -1806,7 +1906,7 @@ export class Hud {
       const rich = !!node && node.richness > 1;
       const rate = rich ? ECONOMY.richExtractorMassRate : ECONOMY.extractorMassRate;
       return `<div class="info-grid">
-        <div class="info-chip amber"><b>+${rate}/s</b><span>Mass output</span></div>
+        <div class="info-chip amber"><b>+${rate}/s</b><span>Iron output</span></div>
         <div class="info-chip"><b>${rich ? 'Rich deposit' : 'Deposit'}</b><span>Source</span></div>
         <div class="info-chip teal"><b>Extractor</b><span>Economy</span></div>
       </div>`;
@@ -1814,30 +1914,30 @@ export class Hud {
     if (b.kind === 'generator') {
       const rate = b.boosted ? ECONOMY.ventGeneratorEnergyRate : ECONOMY.generatorEnergyRate;
       return `<div class="info-grid">
-        <div class="info-chip cyan"><b>+${rate}/s</b><span>Energy output</span></div>
+        <div class="info-chip cyan"><b>+${rate}/s</b><span>Ley output</span></div>
         <div class="info-chip"><b>${b.boosted ? 'Vent linked +9/s' : 'No vent link'}</b><span>Vent bonus</span></div>
         <div class="info-chip teal"><b>Generator</b><span>Economy</span></div>
       </div>`;
     }
     if (b.kind === 'extractor2') {
       return `<div class="info-grid">
-        <div class="info-chip amber"><b>+${ECONOMY.extractor2MassRate}/s</b><span>Mass output</span></div>
+        <div class="info-chip amber"><b>+${ECONOMY.extractor2MassRate}/s</b><span>Iron output</span></div>
         <div class="info-chip"><b>Rich deposit</b><span>Tier 2 source</span></div>
         <div class="info-chip teal"><b>Deep Extractor</b><span>Economy</span></div>
       </div>`;
     }
     if (b.kind === 'energyStorage') {
       return `<div class="info-grid">
-        <div class="info-chip cyan"><b>+${b.def.energyCapBonus ?? 0}</b><span>Energy cap</span></div>
+        <div class="info-chip cyan"><b>+${b.def.energyCapBonus ?? 0}</b><span>Ley cap</span></div>
         <div class="info-chip"><b>${fmtCap(ctx.sim.players[ctx.localTeam].energyCap)}</b><span>Current cap</span></div>
-        <div class="info-chip teal"><b>Energy Bank</b><span>Storage</span></div>
+        <div class="info-chip teal"><b>Ley Bank</b><span>Storage</span></div>
       </div>`;
     }
     if (b.kind === 'massStorage') {
       return `<div class="info-grid">
-        <div class="info-chip amber"><b>+${b.def.massCapBonus ?? 0}</b><span>Mass cap</span></div>
+        <div class="info-chip amber"><b>+${b.def.massCapBonus ?? 0}</b><span>Iron cap</span></div>
         <div class="info-chip"><b>${fmtCap(ctx.sim.players[ctx.localTeam].massCap)}</b><span>Current cap</span></div>
-        <div class="info-chip teal"><b>Mass Vault</b><span>Storage</span></div>
+        <div class="info-chip teal"><b>Iron Vault</b><span>Storage</span></div>
       </div>`;
     }
     if (b.kind === 'radar') {

@@ -4,7 +4,9 @@ import {
   BUILDING_DEFS,
   BUILD_TABS,
   DIFFICULTY_META,
+  DOCTRINE_BY_DIFFICULTY,
   ECONOMY,
+  ELITES,
   TEAM_COLORS,
   UNIT_DEFS,
   UNIT_TABS,
@@ -54,6 +56,13 @@ import { RoomClient } from './net/roomClient';
 import { Renderer } from './render/renderer';
 import { BUILDING_VISUAL_SIZE, UNIT_VISUAL_SIZE } from './render/textures';
 import { Hud, type AppMode, type HudContext } from './ui/hud';
+
+interface SoundExtras {
+  setMusicEnabled?: (on: boolean) => void;
+  getMusicEnabled?: () => boolean;
+  setMood?: (mood: 'menu' | 'build' | 'battle') => void;
+  pulseCombat?: (amount?: number) => void;
+}
 
 type Gesture =
   | { type: 'none' }
@@ -184,10 +193,12 @@ export class App {
       onOnlineAgain: () => this.handleOnlineAgain(),
       onMapPick: (mapId) => this.handleMapPick(mapId),
       onToggleMute: () => this.handleToggleMute(),
+      onToggleMusic: () => this.handleToggleMusic(),
       onVolumeChange: (volume) => this.handleVolumeChange(volume),
       onJumpToAttack: (wx, wy) => this.jumpToAttack(wx, wy),
     });
-    this.hud.setSoundState(this.sound.muted, this.sound.volume);
+    this.syncSoundUi();
+    this.setMusicMood('menu');
     this.hud.setMapInfo(this.selectedMapId);
     this.hud.setMinimap(this.renderer.bank.terrainCanvas);
 
@@ -270,16 +281,37 @@ export class App {
     }
   }
 
+  private soundExtras(): SoundExtras {
+    return this.sound as unknown as SoundExtras;
+  }
+
+  private syncSoundUi(): void {
+    const music = this.soundExtras().getMusicEnabled?.() ?? true;
+    this.hud.setSoundState(this.sound.muted, this.sound.volume, music);
+  }
+
+  private setMusicMood(mood: 'menu' | 'build' | 'battle'): void {
+    this.soundExtras().setMood?.(mood);
+  }
+
+  private handleToggleMusic(): void {
+    this.sound.unlock();
+    const extras = this.soundExtras();
+    const next = !(extras.getMusicEnabled?.() ?? true);
+    extras.setMusicEnabled?.(next);
+    this.syncSoundUi();
+  }
+
   private handleToggleMute(): void {
     this.sound.unlock();
     this.sound.toggleMuted();
-    this.hud.setSoundState(this.sound.muted, this.sound.volume);
+    this.syncSoundUi();
   }
 
   private handleVolumeChange(volume: number): void {
     this.sound.unlock();
     this.sound.setVolume(volume);
-    this.hud.setSoundState(this.sound.muted, this.sound.volume);
+    this.syncSoundUi();
   }
 
   private jumpToAttack(wx: number, wy: number): void {
@@ -301,6 +333,9 @@ export class App {
     this.renderer.fogEnabled = false;
     this.sim = new Simulation(0, undefined, this.selectedMapId);
     this.ai = new AIController(this.difficulty);
+    this.hud.resetTransient();
+    this.hud.showGloamInfo(this.sim.strain, DOCTRINE_BY_DIFFICULTY[this.difficulty]);
+    this.setMusicMood('build');
     this.selection = [];
     this.placementKind = null;
     this.placementBuilderId = null;
@@ -394,6 +429,8 @@ export class App {
     this.renderer.fogEnabled = false;
     this.sim = new Simulation(0, undefined, this.selectedMapId);
     this.ai = new AIController(this.difficulty);
+    this.hud.showGloamInfo(this.sim.strain, DOCTRINE_BY_DIFFICULTY[this.difficulty]);
+    this.setMusicMood('build');
     this.selection = [];
     this.placementKind = null;
     this.placementBuilderId = null;
@@ -433,6 +470,7 @@ export class App {
   private finishBattle(): void {
     if (this.online) return;
     if (!this.sim.result || this.mode === 'ended') return;
+    this.setMusicMood('menu');
     const result = this.sim.result;
     this.clearTransientModes();
     this.mode = 'ended';
@@ -472,7 +510,7 @@ export class App {
   }
 
   private currentOpponentName(): string {
-    if (!this.online) return 'Crimson AI';
+    if (!this.online) return 'Gloam AI';
     if (this.onlineRoom) {
       const opp = this.onlineRoom.seats[(1 - this.localTeam) as Team];
       if (opp?.name) return opp.name;
@@ -547,6 +585,7 @@ export class App {
     this.mode = 'briefing';
     this.refreshUi();
     this.updateOnlineBarNow();
+    this.setMusicMood('menu');
     this.hud.showBriefing(this.difficulty, this.selectedMapId);
   }
 
@@ -555,6 +594,7 @@ export class App {
     this.cleanupOnlineState();
     this.mode = 'briefing';
     this.lobbyOpen = true;
+    this.setMusicMood('menu');
     this.hud.showOnlineHome(this.defaultHostName(), '', this.selectedMapId);
   }
 
@@ -912,6 +952,8 @@ export class App {
     this.lockstep = lock;
     this.sim = lock.sim;
     this.ai = new AIController(this.difficulty);
+    this.hud.showGloamInfo(this.sim.strain, null, 7000);
+    this.setMusicMood('build');
     this.renderer.reset(this.sim);
     this.hud.setMinimap(this.renderer.bank.terrainCanvas);
     this.hud.setMapInfo(mapId);
@@ -1282,6 +1324,7 @@ export class App {
         if (e.team !== this.localTeam) continue;
         visible.push(e);
         this.sound.playAlert();
+        this.soundExtras().pulseCombat?.(1);
         this.hud.triggerAttackAlert(e.x, e.y);
         continue;
       }
@@ -1307,6 +1350,9 @@ export class App {
       visible.push(e);
       if (e.type === 'fire') {
         this.sound.playFire(e.kind, e.source, e.team === this.localTeam ? 1 : 0.55);
+        this.soundExtras().pulseCombat?.(e.heavy ? 0.6 : 0.25);
+      } else if (e.type === 'explosion') {
+        this.soundExtras().pulseCombat?.(e.big ? 1 : 0.7);
       } else if (e.type === 'buildPlaced') {
         if (e.team === this.localTeam) this.sound.playBuildPlaced();
       } else if (e.type === 'buildComplete') {
@@ -1314,11 +1360,11 @@ export class App {
           this.sound.playBuildComplete();
           const def = BUILDING_DEFS[e.kind];
           if (e.kind === 'factory') this.hud.toast('Land Factory online — select it to queue units.', 'good', 3200);
-          else if (e.kind === 'extractor') this.hud.toast('Mass Extractor online. Mass income up.', 'good', 2400);
-          else if (e.kind === 'extractor2') this.hud.toast('Deep Extractor online. +15 mass/s!', 'good', 2600);
-          else if (e.kind === 'generator') this.hud.toast('Generator online. Energy income up.', 'good', 2400);
-          else if (e.kind === 'energyStorage') this.hud.toast('Energy Bank online. Energy cap +600.', 'good', 2400);
-          else if (e.kind === 'massStorage') this.hud.toast('Mass Vault online. Mass cap +400.', 'good', 2400);
+          else if (e.kind === 'extractor') this.hud.toast('Iron Extractor online. Iron income up.', 'good', 2400);
+          else if (e.kind === 'extractor2') this.hud.toast('Deep Extractor online. +15 iron/s!', 'good', 2600);
+          else if (e.kind === 'generator') this.hud.toast('Ley Generator online. Ley income up.', 'good', 2400);
+          else if (e.kind === 'energyStorage') this.hud.toast('Ley Bank online. Ley cap +600.', 'good', 2400);
+          else if (e.kind === 'massStorage') this.hud.toast('Iron Vault online. Iron cap +400.', 'good', 2400);
           else if (e.kind === 'radar') this.hud.toast('Radar Array online. Enemy blips now show on the minimap.', 'good', 2800);
           else if (e.kind === 'repair') this.hud.toast('Repair Bay online. Nearby forces now repair.', 'good', 2600);
           else if (e.kind === 'pdd') this.hud.toast('Pulse Point-Defence online. Fast defense ready.', 'good', 2400);
@@ -1333,6 +1379,16 @@ export class App {
       } else if (e.type === 'commanderDown') {
         if (e.team !== this.localTeam) this.hud.toast('Enemy Commander destroyed!', 'good', 2600);
         else this.hud.toast('Your Commander is down!', 'warn', 2600);
+      } else if (e.type === 'eliteSpawn') {
+        if (e.team !== this.localTeam) this.hud.toast(`Gloam elite: ${ELITES[e.elite].name}`, 'warn', 2600);
+      } else if (e.type === 'bossSpawn') {
+        if (e.team !== this.localTeam) this.hud.toast(`${e.name} rises from the rift!`, 'warn', 3600);
+      } else if (e.type === 'bossPhase') {
+        if (e.team !== this.localTeam) this.hud.toast(`${e.name} — phase ${e.phase}!`, 'warn', 2600);
+      } else if (e.type === 'bossDown') {
+        if (e.team !== this.localTeam) this.hud.toast(`${e.name} is destroyed!`, 'good', 3200);
+      } else if (e.type === 'blightPatch') {
+        if (e.team !== this.localTeam) this.hud.toast('Blight patch: units in it burn and heal slower.', 'warn', 2400);
       }
     }
     this.renderer.handleEvents(visible);
@@ -2304,7 +2360,7 @@ export class App {
     const reclaimers = this.getSelectedOwnUnits().filter((u) => u.def.canReclaim);
     if (reclaimers.length === 0) return false;
     if (!this.issueReclaim(reclaimers.map((u) => u.id), wreck.id)) return false;
-    this.hud.toast('Reclaiming wreck for Mass', 'info', 1600);
+    this.hud.toast('Reclaiming wreck for Iron', 'info', 1600);
     return true;
   }
 

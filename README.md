@@ -5,10 +5,12 @@ SUNDERFRONT is a fast browser real-time strategy game for desktop and phone. You
 The game runs fully in the browser. It has no server-side simulation and no image or audio asset files:
 
 - All terrain, unit, building, and icon art is drawn at runtime with Canvas 2D and PixiJS.
-- All sound is synthesized at runtime with the Web Audio API.
+- All sound and music are synthesized at runtime with the Web Audio API. Music is a 96 BPM procedural loop that crossfades to a combat mood when a fight starts; it begins on the first tap, and mute, volume, and the music toggle are saved in the browser.
 - Solo play runs against an AI opponent on Easy, Normal, or Hard.
 - Online 1v1 runs deterministic lockstep: only player commands travel over the network, and both clients simulate the same battle from the same seed and map.
-- The game has two maps: **Ashfall Basin** (open lanes, a rich centre deposit, wide flanks) and **Rift Narrows** (a broken water rift, cliff ridges, narrow chokepoints, and rich side deposits).
+- The game has two Tael-themed maps: **Ashen Vale** (open lanes, a rich centre deposit, wide flanks) and **The Riftmere** (a broken water rift, cliff ridges, narrow chokepoints, and rich side deposits). UI text uses **Iron** (was Mass), **Ley** (was Energy) and **Craft** (was build power).
+- The enemy is the **Gloam**. Each match gets one deterministic Gloam strain (**Speed / Husk**, **Range / Embereye**, **Armor / Thornback** in that intro order; Armor appears on later seeds), Hollow unit variants (Husk, Skitter, Spitter, Cantor, Brute), elite units (Blight, Mend, Drain), and the **Tide Leviathan** boss on Normal and Hard. Easy, Normal and Hard use the Bulwark, Steward and Reaver doctrines, shown on a banner at match start.
+- Art and icons are the v2 code-drawn sets (`src/render/art.ts`, `src/render/strain-art.ts`, `src/ui/icons.ts`). No image or audio files are used.
 - Each side has 10 building types, 11 recruitable unit types, a Commander that builds and reclaims wrecks, a 60-unit army cap, radar vision, repair bays, and a match timer.
 
 Live site: <https://sunderfront-5q2q40-preview.freebuff.site/> (Freebuff Sites preview environment on this account). The earlier <https://sunderfront-valwr0.freebuff.site/> belongs to the previous owner's account and is no longer managed by this repo.
@@ -32,9 +34,9 @@ npm run typecheck   # tsc --noEmit
 
 There is no automated test suite checked in yet. `npm run typecheck` and `npm run build` are the current repeatable checks. For a manual smoke test, run `npm run dev` and check:
 
-1. Solo on Ashfall Basin and Rift Narrows: pick a map from the briefing, start, place a Mass Extractor and a Land Factory, queue a unit, and confirm the timer, `ARMY n/60` counter, tooltip strip, and sound panel work.
+1. Solo on Ashen Vale and The Riftmere: pick a map from the briefing, start, place an Iron Extractor and a Land Factory, queue a unit, and confirm the timer, `ARMY n/60` counter, tooltip strip, and sound panel work.
 2. Phone layout at 390x844 in browser device mode: the briefing Start button is visible, the top bar fits, tapping selects a unit, and the BOX / CMD / minimap controls work.
-3. Online: open the site in two browser windows (one desktop, one phone size), create a room as host, pick Rift Narrows, join with the invite link, ready both sides, start, and confirm both clients show the same map, seed, and unit positions.
+3. Online: open the site in two browser windows (one desktop, one phone size), create a room as host, pick The Riftmere, join with the invite link, ready both sides, start, and confirm both clients show the same map, seed, and unit positions.
 
 Controls:
 
@@ -123,13 +125,16 @@ The Worker only relays and validates room messages, stores the command log for r
 | `src/game/defs.ts` | Game balance data: team/resource colors, difficulty labels, build and unit tabs, Commander stats, all 11 unit definitions, all 10 building definitions, turret/point-defense/repair/reclaim stats, economy constants (including the 60-unit army cap), and cost/rate formatters. |
 | `src/game/map.ts` | Map IDs, names, descriptions, and `createMapData()` for **Ashfall Basin** and **Rift Narrows**. Defines 180-degree symmetric resource nodes (mass deposits and energy vents) and obstacles (rocks, cliffs, water). |
 | `src/game/sim.ts` | Deterministic battle simulation. Handles seeding, map setup, income and storage, construction and factory queues, ground navigation (50 px grid A* with line-of-sight smoothing), movement, combat, projectiles, splash, wreck creation and reclaim, radar vision and fog checks, unit cap, events, and Commander-death win condition. |
-| `src/game/ai.ts` | Enemy AI: `AI_PLANS` for Easy, Normal, and Hard, and `AIController` for base layout, economy growth, production, defenses, attack waves, and emergency defense. |
+| `src/game/ai.ts` | Enemy AI: `AI_PLANS` for Easy, Normal, and Hard, and `AIController` for base layout, economy growth, production, defenses, attack waves, wave mix caps, elite promotion, doctrine retreat, and emergency defense. |
 | `src/game/commands.ts` | The `GameCommand` union (place, cancel build, queue, cancel unit, move, attack, stop, reclaim, rally) and `applyCommand()`. Used by both local input and online lockstep so both clients apply the same commands. |
 | `src/net/protocol.ts` | Online constants (`MP_WS_URL`, tick rate 20 Hz, grace period 30 s), server/client message types, room view and lobby types, room code and token generation, invite link helpers, URL room handling, and session/local name storage. |
 | `src/net/lockstep.ts` | Fixed-step deterministic lockstep runner. Buffers local and remote commands per tick, runs tick N only when both seats sent input, replays a server command log on reconnect, emits simulation events per tick, and reports local match finish. |
 | `src/net/roomClient.ts` | WebSocket transport for a room. Handles connect, ready gating, ping, automatic reconnect with backoff, fatal close codes, deliberate leave, and close. |
 | `src/render/camera.ts` | Camera with pan, zoom, clamping to the playable area between HUD insets, and screen-to-world / world-to-screen transforms. |
-| `src/render/textures.ts` | Procedural Canvas 2D texture generator for PixiJS: terrain for each map, mass deposits, rich deposits, vents, shadows, and every unit and building sprite. No image files are used. |
+| `src/render/textures.ts` | Procedural Canvas 2D texture generator for PixiJS: terrain for each map, iron deposits, rich deposits, ley vents, shadows, and every unit and building sprite. No image files are used. |
+| `src/render/art.ts` | v2 code-drawn art set: sprites, buildings, terrain pieces and effects used by the renderer. |
+| `src/render/strain-art.ts` | v3 Gloam strain art: tells for Husk, Embereye, Thornback, Hollow variants, and elites. |
+| `src/render/terrain.ts` | Tael terrain painter for Ashen Vale and The Riftmere. |
 | `src/render/renderer.ts` | PixiJS scene renderer: terrain, node and entity sprites, turret aiming, shadows, health bars (only when damaged or in combat), hit flashes, muzzle flashes, tracers, explosions, wrecks, placement ghost and range rings, selection markers, and the minimap canvas with alert pings and objective markers. |
 | `src/ui/hud.ts` | DOM HUD and overlays: solo briefing with map picker and difficulty, online home/lobby/join screens, lobby map picker (host only), pause/help, deck cards and tabs, selection panel, minimap, tooltip strip, under-attack alert chip, sound panel, and victory/defeat/online result screens. |
 | `src/ui/icons.ts` | Inline SVG icon set (units, buildings, resources, actions, controls) and the SUNDERFRONT brand mark. No image files are used. |
@@ -139,13 +144,16 @@ The Worker only relays and validates room messages, stores the command log for r
 - Both maps are playable in solo and online 1v1. The host picks the map in the online home screen and lobby; the guest sees the host's choice and cannot change it. Both clients start from the same seed, map ID, and tick.
 - Solo includes three AI difficulty levels, building placement with snapping and ghost preview, factory queues and rally points, 11 unit types across Assault / Heavy / Siege tabs, radar vision, repair, wreck reclaim, unit cap, timer, tooltip strip, victory/defeat flow, and Play Again.
 - Online includes room codes and invite links, lobby ready/start, automatic reconnect, 30-second disconnect grace, claim win when the opponent leaves or stays disconnected, and a final result screen. No account or login is needed.
-- Code-only sound has per-unit fire sounds, event sounds, mute, volume, and flood limiting.
+- Code-only sound has per-unit fire sounds, event sounds, a 96 BPM procedural music loop with a combat crossfade, voice cap, flood limiting, mute, volume, and a music toggle.
+- Tested in this pass: TypeScript typecheck and production build; a 37-check browser suite on desktop 1440x900 and phone emulation 390x844 (solo Easy/Normal/Hard start and play, zero console errors, phone HUD, no scroll, music unlock and music toggle, BOX/CMD, deck size, Gloam banner, online room create, join, ready, start and lockstep sync); and a scripted "newcomer" 6-unit-push player against the AI.
 - Tested so far: TypeScript typecheck and production build; solo on desktop (1440x900) and Chromium phone emulation (390x844); online host (desktop) + guest (phone emulation) flows on the local build and the live site, including map switching, command/move sync, factory build, unit spawn, claim win, and guest reload/reconnect. Test runs showed zero page errors.
 - No generated image or audio files are in the project, and no secrets are in the repo.
 
 ## Known gaps
 
-- **AI difficulty is tuned against scripted players only.** Normal was softened in this pass: a modest scripted player wins about half its matches, an idle player still loses, and Hard is still beatable by a stronger scripted player. No human has played a full set of matches yet.
+- **AI difficulty is tuned against scripted players only.** With the v2 Gloam rules the 6-unit-push script beats Normal at the solo seed on both maps (Ashen Vale / Husk 188 s, The Riftmere / Embereye 188 s) and beats Easy on 4 of 6 seeds. The script still loses Normal on Armor (Thornback) seeds and on Riftmere later seeds, and loses Hard. No human has played a full set of matches yet.
+- **Area 3 scope only.** Not included: Area 4 (T2/T3, standing stones, helper autonomy), the 9 missions, and Survival. Bulwark's "walls" are only its extra turrets.
+- **Music and new sounds were not heard by a human.** They were checked by Web Audio state and debug counters only.
 - **No real-phone test yet.** Phone layout and touch controls were tested only in Chromium phone emulation at 390x844, not on a physical phone or real mobile browser. Check notches/safe areas, touch feel, performance, and audio unlock on real devices.
 - **Sound has not been heard by a human yet.** Sound was checked through Web Audio state and debug counters (unlock, play counts, mute, volume, rate limit, master gain), not by listening. In this pass the default volume was lowered to 60%, a 6.5 kHz low-pass and a soft compressor were added to the master chain, and the harshest square/saw layers were softened. Mix balance still needs a human ear.
 - **Online was tested only with local bots and one desktop/phone flow.** There has been no long human-vs-human session over a real network. Test latency, packet loss, longer matches, reconnects, and both players on phones.
