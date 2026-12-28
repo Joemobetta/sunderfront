@@ -471,15 +471,17 @@ export class MatchRoom {
   async scheduleGraceAlarm() {
     const r = this.room;
     if (!r || r.phase !== 'playing') return;
+    const now = Date.now();
     let earliest = Infinity;
     for (const s of r.seats) {
       if (s && !s.left && !s.connected && s.disconnectedAt) {
-        earliest = Math.min(earliest, s.disconnectedAt + GRACE_MS);
+        const at = s.disconnectedAt + GRACE_MS + 25;
+        if (at > now + 50) earliest = Math.min(earliest, at);
       }
     }
     if (!Number.isFinite(earliest)) return;
     try {
-      await this.ctx.storage.setAlarm(Math.max(Date.now() + 50, earliest + 25));
+      await this.ctx.storage.setAlarm(earliest);
     } catch (err) {
       // Clients keep a local countdown; the server still validates claim time.
     }
